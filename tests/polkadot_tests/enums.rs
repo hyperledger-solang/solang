@@ -88,3 +88,32 @@ fn enums_other_contracts() {
 
     runtime.function("test", Val(1).encode());
 }
+
+#[test]
+fn enum_from_known_integer() {
+    #[derive(Debug, PartialEq, Eq, Encode, Decode)]
+    struct Val(u8);
+
+    let mut runtime = build_solidity(
+        "
+        contract c {
+            enum foo { bar, bar2, bar3 }
+
+            function from_uint32() public pure returns (foo) {
+                uint32 x = 1;
+                return foo(x);
+            }
+
+            function from_int64() public pure returns (foo) {
+                int64 x = 2;
+                return foo(x);
+            }
+        }",
+    );
+
+    runtime.function("from_uint32", Vec::new());
+    assert_eq!(runtime.output(), Val(1).encode());
+
+    runtime.function("from_int64", Vec::new());
+    assert_eq!(runtime.output(), Val(2).encode());
+}

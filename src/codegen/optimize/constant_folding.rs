@@ -685,7 +685,16 @@ fn bigint_to_expression(
         }
     }
 
-    let value = match ty {
+    // an enum is stored as an unsigned integer
+    let enum_ty;
+    let int_ty = if let Type::Enum(enum_no) = ty {
+        enum_ty = ns.enums[*enum_no].ty.clone();
+        &enum_ty
+    } else {
+        ty
+    };
+
+    let value = match int_ty {
         Type::Uint(bits) => {
             if value.sign() == Sign::Minus {
                 let mut bs = value.to_signed_bytes_le();
