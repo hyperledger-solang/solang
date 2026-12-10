@@ -55,6 +55,7 @@ mod mappings;
 mod mappings_batch;
 mod math;
 mod modifiers;
+mod msg_builtins;
 mod multiple_returns;
 mod nested_structs;
 mod print;

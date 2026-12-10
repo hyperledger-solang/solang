@@ -1041,6 +1041,20 @@ pub fn builtin_var(
                     ),
                 ));
             }
+            if ns.target == Target::Soroban && p.builtin == Builtin::Sender {
+                diagnostics.push(Diagnostic::error(
+                    *loc,
+                    String::from(
+                        "'msg.sender' is not available on Soroban. Use requireAuth() on the address that must authorize the call. See https://solang.readthedocs.io/en/latest/targets/soroban_language_compatibility.html#authorization-model",
+                    ),
+                ));
+            }
+            if ns.target == Target::Soroban && p.builtin == Builtin::Calldata {
+                diagnostics.push(Diagnostic::error(
+                    *loc,
+                    String::from("'msg.data' is not available on Soroban"),
+                ));
+            }
             return Some((p.builtin, p.ret[0].clone()));
         }
     }
