@@ -8,7 +8,7 @@ use crate::sema::{
     eval::overflow_diagnostic,
 };
 use num_bigint::{BigInt, Sign};
-use num_traits::{ToPrimitive, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use ripemd::Ripemd160;
 use sha2::{Digest, Sha256};
 use solang_parser::pt;
@@ -1007,11 +1007,14 @@ fn shift_left(
         Expression::NumberLiteral { value: right, .. },
     ) = (&left.0, &right.0)
     {
-        if right.sign() == Sign::Minus || right >= &BigInt::from(left_expr.ty().bits(ns)) {
+        if right.sign() == Sign::Minus {
             ns.diagnostics.push(Diagnostic::error(
                 *loc,
                 format!("left shift by {right} is not possible"),
             ));
+        } else if right >= &BigInt::from(left_expr.ty().bits(ns)) {
+            // shifting by the type width or more shifts every bit out
+            return bigint_to_expression(loc, ty, BigInt::zero(), true, ns);
         } else {
             let right: u64 = right.to_u64().unwrap();
 
@@ -1047,11 +1050,20 @@ fn shift_right(
         Expression::NumberLiteral { value: right, .. },
     ) = (&left.0, &right.0)
     {
-        if right.sign() == Sign::Minus || right >= &BigInt::from(left_expr.ty().bits(ns)) {
+        if right.sign() == Sign::Minus {
             ns.diagnostics.push(Diagnostic::error(
                 *loc,
                 format!("right shift by {right} is not possible"),
             ));
+        } else if right >= &BigInt::from(left_expr.ty().bits(ns)) {
+            // shifting by the type width or more leaves only copies of the sign bit
+            let value = if signed && left.sign() == Sign::Minus {
+                -BigInt::one()
+            } else {
+                BigInt::zero()
+            };
+
+            return bigint_to_expression(loc, ty, value, true, ns);
         } else {
             let right: u64 = right.to_u64().unwrap();
 
