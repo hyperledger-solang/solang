@@ -5,9 +5,12 @@ use crate::sema::ast;
 use crate::{
     codegen::{
         cfg::{ASTFunction, ControlFlowGraph, Instr, InternalCallTy},
-        targets::soroban::encoding::{soroban_decode_arg, soroban_encode_arg},
+        targets::soroban::{
+            encoding::{soroban_decode_arg, soroban_encode_arg},
+            soroban_host_call,
+        },
         vartable::Vartable,
-        Expression, Options,
+        Expression, HostFunctions, Options,
     },
     sema::ast::{Namespace, Type},
 };
@@ -26,15 +29,19 @@ pub fn function_dispatch(
 
     let mut wrapper_cfgs = Vec::new();
 
-    for cfg in all_cfg.iter_mut() {
+    for (cfg_no, cfg) in all_cfg.iter_mut().enumerate() {
+        // A function with modifiers is public through its outermost modifier cfg. That cfg has
+        // no function_no; it keeps the function number in `modifier` instead.
+        let function_no = match cfg.modifier {
+            Some(no) => ASTFunction::SolidityFunction(no),
+            None => cfg.function_no,
+        };
         let wrapper_name = if cfg.public {
             if cfg.name.contains("constructor") {
                 "__constructor".to_string()
             } else {
-                let function = match &cfg.function_no {
-                    ASTFunction::SolidityFunction(no) => &ns.functions[*no],
-
-                    // until this stage, we have processed constructor and storage_initializer, so all that is left is the solidity functions
+                let function = match function_no {
+                    ASTFunction::SolidityFunction(no) => &ns.functions[no],
                     _ => unreachable!(),
                 };
 
@@ -58,23 +65,22 @@ pub fn function_dispatch(
             params.push(param);
         }
 
-        let mut returns = Vec::new();
-        for ret in cfg.returns.as_ref() {
-            let ret = ast::Parameter::new_default(Type::SorobanHandle(Box::new(ret.ty.clone())));
-            returns.push(ret);
-        }
+        // Soroban functions return exactly one Val. Several Solidity return values are
+        // packed into one Vec, so the wrapper returns a single handle. The spec entry
+        // describes that Vec as a tuple of the original return types.
+        let ret_ty = match cfg.returns.as_slice() {
+            [ret] => ret.ty.clone(),
+            _ => Type::Void,
+        };
+        let returns = vec![ast::Parameter::new_default(Type::SorobanHandle(Box::new(
+            ret_ty,
+        )))];
 
         wrapper_cfg.params = Arc::new(params);
-
-        if returns.is_empty() {
-            returns.push(ast::Parameter::new_default(Type::SorobanHandle(Box::new(
-                Type::Void,
-            ))));
-        }
         wrapper_cfg.returns = Arc::new(returns);
 
         wrapper_cfg.public = true;
-        wrapper_cfg.function_no = cfg.function_no;
+        wrapper_cfg.function_no = function_no;
 
         let mut vartab = Vartable::new(ns.next_id);
 
@@ -108,7 +114,7 @@ pub fn function_dispatch(
             wrapper_cfg.add(&mut vartab, placeholder);
 
             // check if constructor exists. If it does, we need to call it
-            if let ASTFunction::SolidityFunction(cfg_no) = cfg.function_no {
+            if let ASTFunction::SolidityFunction(_) = cfg.function_no {
                 // add a call to the constructor
                 let placeholder = Instr::Call {
                     res: call_returns.clone(),
@@ -121,11 +127,6 @@ pub fn function_dispatch(
         }
 
         if wrapper_cfg.name != "__constructor" {
-            let cfg_no = match cfg.function_no {
-                ASTFunction::SolidityFunction(no) => no,
-                _ => unreachable!(),
-            };
-
             let placeholder = Instr::Call {
                 res: call_returns,
                 call: InternalCallTy::Static { cfg_no },
@@ -156,6 +157,23 @@ fn decode_args(
     let params = wrapper_cfg.params.clone();
 
     for (i, arg) in params.iter().enumerate() {
+        // An unread `Context[]` (e.g. an account that only checks signatures) is not decoded.
+        if let Type::SorobanHandle(ty) = &arg.ty {
+            if is_context_array(ty, ns) && !param_is_read(&wrapper_cfg.function_no, i, ns) {
+                args.push(Expression::AllocDynamicBytes {
+                    loc: pt::Loc::Codegen,
+                    ty: *ty.clone(),
+                    size: Box::new(Expression::NumberLiteral {
+                        loc: pt::Loc::Codegen,
+                        ty: Type::Uint(32),
+                        value: BigInt::from(0),
+                    }),
+                    initializer: None,
+                });
+                continue;
+            }
+        }
+
         let arg = Expression::FunctionArg {
             loc: pt::Loc::Codegen,
             ty: arg.ty.clone(),
@@ -170,19 +188,56 @@ fn decode_args(
     args
 }
 
+fn is_context_array(ty: &Type, ns: &Namespace) -> bool {
+    matches!(ty, Type::Array(elem, _)
+        if matches!(elem.as_ref(), Type::Struct(ast::StructType::UserDefined(n)) if ns.is_soroban_context(*n)))
+}
+
+fn param_is_read(function_no: &ASTFunction, param_no: usize, ns: &Namespace) -> bool {
+    let ASTFunction::SolidityFunction(function_no) = function_no else {
+        return true;
+    };
+    let symtable = &ns.functions[*function_no].symtable;
+    symtable.arguments[param_no].is_some_and(|var_no| symtable.vars[&var_no].read)
+}
+
 fn encode_return(
     returns: Vec<Expression>,
     ns: &Namespace,
     vartab: &mut Vartable,
     cfg: &mut ControlFlowGraph,
 ) -> Expression {
-    if returns.len() == 1 {
-        soroban_encode_arg(returns[0].clone(), cfg, vartab, ns)
-    } else {
-        Expression::NumberLiteral {
+    match returns.len() {
+        0 => Expression::NumberLiteral {
             loc: Loc::Codegen,
             ty: Type::Uint(64),
             value: BigInt::from(2),
+        },
+        1 => soroban_encode_arg(returns[0].clone(), cfg, vartab, ns),
+        _ => {
+            // Multiple return values are returned as a Vec, the way Rust contracts return tuples.
+            let mut vec_obj = soroban_host_call(
+                &Loc::Codegen,
+                "ret_vec",
+                HostFunctions::VectorNew,
+                &Type::Uint(64),
+                vec![],
+                cfg,
+                vartab,
+            );
+            for ret in returns {
+                let encoded = soroban_encode_arg(ret, cfg, vartab, ns);
+                vec_obj = soroban_host_call(
+                    &Loc::Codegen,
+                    "ret_vec",
+                    HostFunctions::VecPushBack,
+                    &Type::Uint(64),
+                    vec![vec_obj, encoded],
+                    cfg,
+                    vartab,
+                );
+            }
+            vec_obj
         }
     }
 }

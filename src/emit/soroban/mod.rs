@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub(super) mod target;
-use crate::codegen::{cfg::ControlFlowGraph, HostFunctions, Options};
+use crate::codegen::{
+    cfg::{ASTFunction, ControlFlowGraph},
+    HostFunctions, Options,
+};
 
 use crate::emit::cfg::emit_cfg;
 use crate::{emit::Binary, sema::ast};
@@ -13,8 +16,8 @@ use inkwell::{
 };
 use soroban_sdk::xdr::{
     Limited, Limits, ScEnvMetaEntry, ScEnvMetaEntryInterfaceVersion, ScSpecEntry,
-    ScSpecFunctionInputV0, ScSpecFunctionV0, ScSpecTypeDef, ScSpecTypeUdt, ScSpecTypeVec,
-    ScSpecUdtStructFieldV0, ScSpecUdtStructV0, StringM, WriteXdr,
+    ScSpecFunctionInputV0, ScSpecFunctionV0, ScSpecTypeDef, ScSpecTypeTuple, ScSpecTypeUdt,
+    ScSpecTypeVec, ScSpecUdtStructFieldV0, ScSpecUdtStructV0, StringM, WriteXdr,
 };
 
 const SOROBAN_ENV_INTERFACE_VERSION: ScEnvMetaEntryInterfaceVersion =
@@ -28,6 +31,15 @@ impl HostFunctions {
         let ty = bin.context.i64_type();
         match self {
             HostFunctions::PutContractData => bin
+                .context
+                .i64_type()
+                .fn_type(&[ty.into(), ty.into(), ty.into()], false),
+            HostFunctions::FailWithError => bin.context.i64_type().fn_type(&[ty.into()], false),
+            HostFunctions::Bls12381HashToG2 => bin
+                .context
+                .i64_type()
+                .fn_type(&[ty.into(), ty.into()], false),
+            HostFunctions::BytesSlice => bin
                 .context
                 .i64_type()
                 .fn_type(&[ty.into(), ty.into(), ty.into()], false),
@@ -233,6 +245,10 @@ impl HostFunctions {
                 .context
                 .i64_type()
                 .fn_type(&[ty.into(), ty.into()], false),
+            HostFunctions::VerifySigEd25519 => bin
+                .context
+                .i64_type()
+                .fn_type(&[ty.into(), ty.into(), ty.into()], false),
         }
     }
 }
@@ -260,13 +276,38 @@ impl SorobanTarget {
             ast::Type::Int(_) => ScSpecTypeDef::I32,
             ast::Type::Uint(_) => ScSpecTypeDef::U32,
             ast::Type::Bool => ScSpecTypeDef::Bool,
-            ast::Type::Address(_) => ScSpecTypeDef::Address,
+            ast::Type::Address(_) | ast::Type::Contract(_) => ScSpecTypeDef::Address,
             ast::Type::Bytes(_) | ast::Type::DynamicBytes => ScSpecTypeDef::Bytes,
             ast::Type::String => ScSpecTypeDef::String,
             ast::Type::Void => ScSpecTypeDef::Void,
             ast::Type::Struct(ast::StructType::UserDefined(n)) => Self::udt_spec_type(*n, ns),
+            ast::Type::UserType(n) => Self::type_to_spec(&ns.user_types[*n].ty, ns),
             _ => panic!("unsupported type in spec: {ty:?}"),
         }
+    }
+
+    /// The dispatch wrapper returns a single Val. When the Solidity function has several
+    /// return values, that Val is a Vec of them, described in the spec as one tuple.
+    fn outputs_to_spec(cfg: &ControlFlowGraph, ns: &ast::Namespace) -> Vec<ScSpecTypeDef> {
+        if let ASTFunction::SolidityFunction(function_no) = cfg.function_no {
+            let returns = &ns.functions[function_no].returns;
+            if returns.len() > 1 {
+                let value_types = returns
+                    .iter()
+                    .map(|ret| Self::type_to_spec(&ret.ty, ns))
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .expect("function return count exceeds tuple limit");
+                return vec![ScSpecTypeDef::Tuple(Box::new(ScSpecTypeTuple {
+                    value_types,
+                }))];
+            }
+        }
+
+        cfg.returns
+            .iter()
+            .map(|return_type| Self::type_to_spec(&return_type.ty, ns))
+            .collect()
     }
 
     fn udt_spec_type(struct_no: usize, ns: &ast::Namespace) -> ScSpecTypeDef {
@@ -322,6 +363,11 @@ impl SorobanTarget {
         let mut defines = Vec::new();
 
         for (cfg_no, cfg) in contract.cfg.iter().enumerate() {
+            // modifiers and functions without a body get an empty placeholder cfg;
+            // there is nothing to emit for them
+            if cfg.is_placeholder() {
+                continue;
+            }
             let ftype = bin.function_type(
                 &cfg.params.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(),
                 &cfg.returns.iter().map(|p| p.ty.clone()).collect::<Vec<_>>(),
@@ -417,11 +463,7 @@ impl SorobanTarget {
                     .collect::<Vec<_>>()
                     .try_into()
                     .expect("function input count exceeds limit"),
-                outputs: cfg
-                    .returns
-                    .iter()
-                    .map(|return_type| Self::type_to_spec(&return_type.ty, ns))
-                    .collect::<Vec<_>>()
+                outputs: Self::outputs_to_spec(cfg, ns)
                     .try_into()
                     .expect("function output count exceeds limit"),
                 doc: StringM::default(), // TODO: Add doc.
@@ -612,6 +654,10 @@ impl SorobanTarget {
             HostFunctions::Bls12381G1Add,
             HostFunctions::Bls12381G1Mul,
             HostFunctions::Bls12381MultiPairingCheck,
+            HostFunctions::VerifySigEd25519,
+            HostFunctions::FailWithError,
+            HostFunctions::Bls12381HashToG2,
+            HostFunctions::BytesSlice,
         ];
 
         for func in &host_functions {
