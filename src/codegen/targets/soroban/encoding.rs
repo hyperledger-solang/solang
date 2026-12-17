@@ -444,12 +444,32 @@ pub fn soroban_encode_arg(
     vartab: &mut Vartable,
     ns: &Namespace,
 ) -> Expression {
-    if let Type::UserType(n) = item.ty() {
-        let inner = ns.user_types[n].ty.clone();
-        return soroban_encode_arg(item.cast(&inner, ns), cfg, vartab, ns);
-    }
-
     if let Type::Bytes(n) = item.ty() {
+        // Materialize bytesN literals into a temporary first so the BytesCast
+        // receives a memory-backed value; otherwise Binary::vector_bytes gets
+        // an integer constant instead of a pointer and panics.
+        let item = match item {
+            item @ (Expression::BytesLiteral { .. } | Expression::NumberLiteral { .. }) => {
+                let loc = item.loc();
+                let ty = item.ty();
+                let tmp = vartab.temp_anonymous(&ty);
+                cfg.add(
+                    vartab,
+                    Instr::Set {
+                        loc,
+                        res: tmp,
+                        expr: item,
+                    },
+                );
+                Expression::Variable {
+                    loc,
+                    ty,
+                    var_no: tmp,
+                }
+            }
+            item => item,
+        };
+
         let as_dyn = Expression::BytesCast {
             loc: item.loc(),
             ty: Type::DynamicBytes,
