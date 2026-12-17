@@ -104,6 +104,36 @@ fn struct_public_accessor_is_rejected() {
 }
 
 #[test]
+fn external_function_parameter_is_rejected() {
+    let ns = compile_soroban("contract C { function f(function() external g) public {} }");
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].message,
+        "type 'function() external' is not supported as a Soroban external function parameter"
+    );
+}
+
+#[test]
+fn external_function_return_is_rejected() {
+    let ns = compile_soroban("contract C { function h() external {} function f() public view returns (function() external) { return this.h; } }");
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].message,
+        "type 'function() external' is not supported as a Soroban external function return value"
+    );
+}
+
+#[test]
 fn unsupported_event_parameters_are_rejected() {
     let ns = compile_soroban(
         r#"contract test {
