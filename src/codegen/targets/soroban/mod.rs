@@ -2217,6 +2217,10 @@ pub(crate) fn soroban_default_handle(
             soroban_fixed_array_default_vec(loc, ty, cfg, vartab, ns)
         }
         Type::Mapping(..) => map::soroban_map_new(loc, ty, cfg, vartab),
+        Type::UserType(n) => {
+            let inner = ns.user_types[*n].ty.clone();
+            soroban_as_handle(soroban_default_handle(loc, &inner, cfg, vartab, ns), ty)
+        }
         _ => unreachable!("Type has no default storage value"),
     }
 }
