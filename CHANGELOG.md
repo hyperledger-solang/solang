@@ -4,6 +4,9 @@ will be documented here.
 
 ## Unreleased
 
+### Fixed
+- A constant expression inside `unchecked` wraps around instead of being reported as an overflow. [siddhant-k08](https://github.com/siddhant-k08)
+
 ## v0.4.0 Thebes
 
 ### Added
