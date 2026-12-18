@@ -21,6 +21,7 @@ use super::symtable::{Symtable, VarScope};
 use crate::sema::contracts::is_base;
 use crate::sema::eval::eval_const_number;
 use crate::sema::{symtable::LoopScopes, using::user_defined_operator_binding};
+use crate::Target;
 use num_bigint::{BigInt, Sign};
 use num_rational::BigRational;
 use num_traits::{FromPrimitive, ToPrimitive, Zero};
@@ -182,6 +183,29 @@ impl Expression {
                 expr: Box::new(self.clone()),
             }
             .cast(loc, to, implicit, ns, diagnostics);
+        }
+
+        if ns.target == Target::Soroban
+            && matches!(
+                (&from, to),
+                (
+                    Type::Address(_),
+                    Type::Uint(_) | Type::Int(_) | Type::Bytes(_)
+                ) | (
+                    Type::Uint(_) | Type::Int(_) | Type::Bytes(_),
+                    Type::Address(_)
+                )
+            )
+        {
+            diagnostics.push(Diagnostic::cast_error(
+                *loc,
+                format!(
+                    "conversion from {} to {} is not supported on Soroban",
+                    from.to_string(ns),
+                    to.to_string(ns)
+                ),
+            ));
+            return Err(());
         }
 
         // Special case: when converting literal sign can change if it fits
