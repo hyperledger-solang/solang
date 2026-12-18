@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::build_solidity;
 use soroban_sdk::testutils::Events as _;
-use soroban_sdk::{IntoVal, Val};
+use soroban_sdk::{FromVal, IntoVal, Map, Symbol, Val};
 
 #[test]
 fn emit_event_no_topics() {
@@ -53,4 +53,71 @@ fn emit_event_with_topic() {
     assert!(expected_topic.shallow_eq(&topics.get(0).unwrap()));
     let expected_data: Val = 42_u64.into_val(&src.env);
     assert!(expected_data.shallow_eq(&data));
+}
+
+#[test]
+fn emit_event_struct_data() {
+    let src = build_solidity(
+        r#"contract C {
+            struct S { uint32 a; uint64 b; }
+            event E(S s);
+
+            function f() public {
+                emit E(S(1, 2));
+            }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    src.invoke_contract(addr, "f", vec![]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 0);
+
+    let map = Map::<Symbol, Val>::from_val(&src.env, &data);
+    assert_eq!(map.len(), 2);
+    let a = map.get(Symbol::new(&src.env, "a")).unwrap();
+    let b = map.get(Symbol::new(&src.env, "b")).unwrap();
+    assert_eq!(u32::from_val(&src.env, &a), 1);
+    assert_eq!(u64::from_val(&src.env, &b), 2);
+}
+
+#[test]
+fn emit_event_nested_struct_data() {
+    let src = build_solidity(
+        r#"contract C {
+            struct Inner { uint32 x; }
+            struct Outer { Inner inner; uint64 y; }
+            event E(Outer o);
+
+            function f() public {
+                emit E(Outer(Inner(7), 9));
+            }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    src.invoke_contract(addr, "f", vec![]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 0);
+
+    let outer = Map::<Symbol, Val>::from_val(&src.env, &data);
+    assert_eq!(outer.len(), 2);
+    let inner_val = outer.get(Symbol::new(&src.env, "inner")).unwrap();
+    let inner = Map::<Symbol, Val>::from_val(&src.env, &inner_val);
+    assert_eq!(
+        u32::from_val(&src.env, &inner.get(Symbol::new(&src.env, "x")).unwrap()),
+        7
+    );
+    assert_eq!(
+        u64::from_val(&src.env, &outer.get(Symbol::new(&src.env, "y")).unwrap()),
+        9
+    );
 }
