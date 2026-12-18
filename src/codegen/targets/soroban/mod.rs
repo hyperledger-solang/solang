@@ -30,6 +30,7 @@ use num_bigint::{BigInt, Sign};
 use num_traits::{ToPrimitive, Zero};
 use solang_parser::helpers::CodeLocation;
 use solang_parser::{diagnostics::Diagnostic, pt};
+use std::collections::HashSet;
 
 /// Codegen for the Soroban target. All Soroban-specific lowering lives under this module
 /// (`dispatch`, `encoding`, `events`, plus the validation and storage helpers below).
@@ -37,6 +38,10 @@ pub(crate) struct SorobanTarget;
 
 impl TargetCodegen for SorobanTarget {
     fn validate_contract(&self, contract_no: usize, ns: &mut Namespace) {
+        validate_storage_function_types(contract_no, ns);
+        if ns.diagnostics.any_errors() {
+            return;
+        }
         validate_accessor_abi_types(contract_no, ns);
         if ns.diagnostics.any_errors() {
             return;
@@ -1731,6 +1736,64 @@ pub(crate) fn soroban_address_compare(
             left: Box::new(ordering),
             right: Box::new(zero),
         }
+    }
+}
+
+/// Soroban stores contract state as host values, and there is no host value for a function
+/// pointer. Reject state variables whose type contains a function type, instead of panicking
+/// in the storage encoder.
+pub(super) fn validate_storage_function_types(contract_no: usize, ns: &mut Namespace) {
+    let mut errors = Vec::new();
+
+    for variable in &ns.contracts[contract_no].variables {
+        if variable.constant {
+            continue;
+        }
+
+        if let Some(function_ty) = contained_function_type(&variable.ty, ns, &mut HashSet::new()) {
+            let message = if function_ty == variable.ty.to_string(ns) {
+                format!(
+                    "state variable '{}' has function type '{}', which cannot be stored on Soroban",
+                    variable.name, function_ty
+                )
+            } else {
+                format!(
+                    "state variable '{}' contains function type '{}', which cannot be stored on Soroban",
+                    variable.name, function_ty
+                )
+            };
+
+            errors.push(Diagnostic::error(variable.loc, message));
+        }
+    }
+
+    ns.diagnostics.append(&mut errors);
+}
+
+/// Find the first function type contained in `ty`, including through mappings, arrays and
+/// struct fields
+fn contained_function_type(
+    ty: &Type,
+    ns: &Namespace,
+    structs_visited: &mut HashSet<usize>,
+) -> Option<String> {
+    match ty {
+        Type::InternalFunction { .. } | Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
+        Type::Array(elem, _) => contained_function_type(elem, ns, structs_visited),
+        Type::Mapping(mapping) => contained_function_type(&mapping.key, ns, structs_visited)
+            .or_else(|| contained_function_type(&mapping.value, ns, structs_visited)),
+        Type::Struct(struct_ty @ StructType::UserDefined(no)) => {
+            if !structs_visited.insert(*no) {
+                return None;
+            }
+            struct_ty
+                .definition(ns)
+                .fields
+                .iter()
+                .find_map(|field| contained_function_type(&field.ty, ns, structs_visited))
+        }
+        Type::StorageRef(_, r) | Type::Ref(r) => contained_function_type(r, ns, structs_visited),
+        _ => None,
     }
 }
 
