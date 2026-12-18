@@ -49,6 +49,7 @@ mod example_pause;
 mod example_simple_account;
 mod example_single_offer;
 mod example_upgradeable_contract;
+mod example_voting;
 mod external_call_literals;
 mod i128_u128;
 mod i256_u256;
