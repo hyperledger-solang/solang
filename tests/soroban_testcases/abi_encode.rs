@@ -221,3 +221,24 @@ fn abi_encode_allocates_8_bytes_per_arg() {
     let len: u32 = FromVal::from_val(&runtime.env, &res);
     assert_eq!(len, 8, "expected 8 bytes per encoded argument");
 }
+
+#[test]
+fn abi_encode_with_selector_bytes4_works() {
+    let runtime = build_solidity(
+        r#"contract C {
+            function f(bytes4 sel, uint64 x) public pure returns (bytes memory) {
+                return abi.encodeWithSelector(sel, x);
+            }
+        }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let sel = soroban_sdk::Bytes::from_slice(&runtime.env, &[0x12, 0x34, 0x56, 0x78]);
+    let res = runtime.invoke_contract(
+        addr,
+        "f",
+        vec![sel.into_val(&runtime.env), 42_u64.into_val(&runtime.env)],
+    );
+    let encoded = soroban_sdk::Bytes::from_val(&runtime.env, &res);
+    assert!(!encoded.is_empty());
+}
