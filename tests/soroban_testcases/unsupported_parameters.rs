@@ -123,3 +123,36 @@ fn unsupported_event_parameters_are_rejected() {
     assert!(errors.iter().any(|diagnostic| diagnostic.message
         == "type 'struct test.Item' is not supported as a Soroban event parameter"));
 }
+
+#[test]
+fn extend_ttl_on_non_state_variable_is_rejected() {
+    let cases = [
+        r#"contract C {
+            mapping(uint64 => uint64) persistent m;
+            function f(uint64 k) public view returns (int64) {
+                return m[k].extendTtl(100, 200);
+            }
+        }"#,
+        r#"contract C {
+            struct S { uint64 x; }
+            S persistent s;
+            function f() public view returns (int64) {
+                return s.x.extendTtl(100, 200);
+            }
+        }"#,
+    ];
+
+    for src in cases {
+        let ns = compile_soroban(src);
+        let errors: Vec<_> = ns
+            .diagnostics
+            .iter()
+            .filter(|d| d.level == Level::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "src: {src}, errors: {errors:?}");
+        assert_eq!(
+            errors[0].message,
+            "extendTtl() is only supported on top-level state variables"
+        );
+    }
+}
