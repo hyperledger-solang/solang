@@ -1,3 +1,4 @@
+
 contract foo {
             int32[] bar;
 
