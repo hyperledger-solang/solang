@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::encoding::soroban_encode_arg;
+use super::encoding::{encode_u32_index, soroban_encode_arg};
 use super::map::{is_true, map_del, map_get, map_get_or_default, map_has, map_put};
 use super::{soroban_default_handle, soroban_field_index_val};
 use crate::codegen::cfg::{ControlFlowGraph, Instr, InternalCallTy};
@@ -111,8 +111,7 @@ pub(crate) fn lower_storage_lvalue(
         } if is_array_descent(array_ty) => {
             let inner =
                 lower_storage_lvalue(array, cfg, contract_no, func, ns, vartab, opt, target);
-            let idx = expression(index, cfg, contract_no, func, ns, vartab, opt, target)
-                .cast(&Type::Uint(64), ns);
+            let idx = expression(index, cfg, contract_no, func, ns, vartab, opt, target);
             Expression::Subscript {
                 loc: *loc,
                 ty: ty.clone(),
@@ -284,9 +283,7 @@ fn encode_index(
 ) -> Expression {
     match idx {
         Idx::Field(field_no) => soroban_field_index_val(loc, *field_no, cfg, vartab, ns),
-        Idx::Array(index) => {
-            soroban_encode_arg((**index).clone().cast(&Type::Uint(32), ns), cfg, vartab, ns)
-        }
+        Idx::Array(index) => encode_u32_index(loc, (**index).clone(), cfg, vartab, ns),
         Idx::Map { key, key_ty, .. } => {
             soroban_encode_arg((**key).clone().cast(key_ty, ns), cfg, vartab, ns)
         }
