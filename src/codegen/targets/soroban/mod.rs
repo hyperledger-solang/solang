@@ -751,16 +751,21 @@ impl TargetCodegen for SorobanTarget {
                 let fn_name_symbol =
                     expression(&args[1], cfg, contract_no, func, ns, vartab, opt, self);
 
-                let symbol_string =
-                    if let Expression::BytesLiteral { loc, ty: _, value } = fn_name_symbol {
-                        Expression::BytesLiteral {
-                            loc,
-                            ty: Type::String,
-                            value,
-                        }
-                    } else {
-                        unreachable!()
-                    };
+                let symbol_string = if let Expression::BytesLiteral {
+                    loc: _,
+                    ty: _,
+                    value,
+                } = fn_name_symbol
+                {
+                    Expression::BytesLiteral {
+                        // Compiler-generated symbol; see soroban_encode.
+                        loc: pt::Loc::Codegen,
+                        ty: Type::String,
+                        value,
+                    }
+                } else {
+                    unreachable!()
+                };
                 let encode_func_symbol =
                     soroban_encode(loc, vec![symbol_string], ns, vartab, cfg, false).2[0].clone();
 
