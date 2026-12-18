@@ -1688,6 +1688,27 @@ pub(super) fn resolve_method_call(
         }
 
         if !candidate_diagnostics.any_errors() {
+            if func.builtin == Builtin::ExtendTtl {
+                if let Expression::StorageVariable {
+                    contract_no,
+                    var_no,
+                    ..
+                } = expr
+                {
+                    if matches!(
+                        ns.contracts[*contract_no].variables[*var_no].storage_type,
+                        Some(pt::StorageType::Instance(_))
+                    ) {
+                        diagnostics.push(Diagnostic::error(
+                            id.loc,
+                            "Calling extendTtl() on instance storage is not allowed. Use `extendInstanceTtl()` instead."
+                                .to_string(),
+                        ));
+                        return Err(());
+                    }
+                }
+            }
+
             cast_args.insert(
                 0,
                 expr.cast(&id.loc, deref_ty, true, ns, diagnostics).unwrap(),
