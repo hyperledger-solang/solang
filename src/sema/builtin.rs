@@ -1282,10 +1282,49 @@ pub(super) fn resolve_namespace_call(
     }
 
     if name == "authAsCurrContract" {
+        if ns.target != Target::Soroban {
+            diagnostics.push(Diagnostic::error(
+                *loc,
+                "builtin 'auth.authAsCurrContract' is only supported on Soroban".to_string(),
+            ));
+            return Err(());
+        }
+
+        if args.len() < 2 {
+            diagnostics.push(Diagnostic::error(
+                *loc,
+                format!(
+                    "builtin 'auth.authAsCurrContract' expects at least 2 arguments, {} provided",
+                    args.len()
+                ),
+            ));
+            return Err(());
+        }
+
         let mut resolved_args = Vec::new();
 
-        for arg in args {
-            let expr = expression(arg, context, ns, symtable, diagnostics, ResolveTo::Unknown)?;
+        for (i, arg) in args.iter().enumerate() {
+            let resolve_to = if i == 0 {
+                ResolveTo::Type(&Type::Address(false))
+            } else {
+                ResolveTo::Unknown
+            };
+            let expr = expression(arg, context, ns, symtable, diagnostics, resolve_to)?;
+
+            if i == 0 {
+                let expr = expr.cast(&arg.loc(), &Type::Address(false), true, ns, diagnostics)?;
+                resolved_args.push(expr);
+                continue;
+            }
+
+            if i == 1 && !matches!(expr, Expression::BytesLiteral { .. }) {
+                diagnostics.push(Diagnostic::error(
+                    arg.loc(),
+                    "second argument to 'auth.authAsCurrContract' must be a string literal"
+                        .to_string(),
+                ));
+                return Err(());
+            }
 
             resolved_args.push(expr);
         }

@@ -123,3 +123,39 @@ fn unsupported_event_parameters_are_rejected() {
     assert!(errors.iter().any(|diagnostic| diagnostic.message
         == "type 'struct test.Item' is not supported as a Soroban event parameter"));
 }
+
+#[test]
+fn auth_as_curr_contract_validation() {
+    let cases = [
+        (
+            r#"contract C { function f() public { auth.authAsCurrContract(); } }"#,
+            "expects at least 2 arguments, 0 provided",
+        ),
+        (
+            r#"contract C { function f(address c) public { auth.authAsCurrContract(c); } }"#,
+            "expects at least 2 arguments, 1 provided",
+        ),
+        (
+            r#"contract C { function f(uint64 x) public { auth.authAsCurrContract(x, "go"); } }"#,
+            "conversion",
+        ),
+        (
+            r#"contract C { function f(address c, string memory name) public { auth.authAsCurrContract(c, name); } }"#,
+            "second argument to 'auth.authAsCurrContract' must be a string literal",
+        ),
+    ];
+
+    for (src, substr) in cases {
+        let ns = compile_soroban(src);
+        let errors: Vec<_> = ns
+            .diagnostics
+            .iter()
+            .filter(|d| d.level == Level::Error)
+            .collect();
+        assert!(!errors.is_empty(), "expected error for: {src}");
+        assert!(
+            errors.iter().any(|d| d.message.contains(substr)),
+            "expected '{substr}' in {errors:?}"
+        );
+    }
+}
