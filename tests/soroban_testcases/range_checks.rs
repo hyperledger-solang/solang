@@ -67,3 +67,36 @@ fn shift_by_full_width() {
     );
     assert_eq!(i64::from_val(env, &call("r", 5_i64.into_val(env), 64)), 0);
 }
+
+#[test]
+fn known_shift_by_full_width() {
+    let runtime = build_solidity(
+        r#"contract C {
+            function l() public pure returns (uint32 x) {
+                x = 0xffffffff;
+                x <<= 32;
+            }
+            function ur() public pure returns (uint32 x) {
+                x = 0xffffffff;
+                x >>= 32;
+            }
+            function neg() public pure returns (int64 x) {
+                x = -5;
+                x >>= 64;
+            }
+            function pos() public pure returns (int64 x) {
+                x = 5;
+                x >>= 100;
+            }
+        }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+    let call = |f: &str| runtime.invoke_contract(addr, f, vec![]);
+
+    assert_eq!(u32::from_val(env, &call("l")), 0);
+    assert_eq!(u32::from_val(env, &call("ur")), 0);
+    assert_eq!(i64::from_val(env, &call("neg")), -1);
+    assert_eq!(i64::from_val(env, &call("pos")), 0);
+}
