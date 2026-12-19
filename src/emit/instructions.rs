@@ -706,7 +706,13 @@ pub(super) fn process_instruction<'a, T: TargetRuntime<'a> + ?Sized>(
                 .map(|p| expression(target, bin, p, &w.vars, function).into())
                 .collect::<Vec<BasicMetadataValueEnum>>();
 
-            if !res.is_empty() {
+            // Soroban returns a single value directly and has no return code; several values
+            // are written through pointers, which the callee always expects. This matches
+            // `Binary::function_type` and static calls.
+            let soroban = bin.ns.target == Target::Soroban;
+            let soroban_multi_return = soroban && returns.len() > 1;
+
+            if soroban_multi_return || (!soroban && !res.is_empty()) {
                 for ty in returns.iter() {
                     parms.push(bin.build_alloca(function, bin.llvm_var_ty(ty), "").into());
                 }
@@ -743,8 +749,39 @@ pub(super) fn process_instruction<'a, T: TargetRuntime<'a> + ?Sized>(
                 .build_indirect_call(llvm_func, callable, &parms, "")
                 .unwrap()
                 .try_as_basic_value()
-                .left()
-                .unwrap();
+                .left();
+
+            if soroban {
+                if soroban_multi_return {
+                    if !res.is_empty() {
+                        for (i, ty) in returns.iter().enumerate() {
+                            let val = bin
+                                .builder
+                                .build_load(
+                                    bin.llvm_var_ty(ty),
+                                    parms[args.len() + i].into_pointer_value(),
+                                    "",
+                                )
+                                .unwrap();
+                            let dest = w.vars[&res[i]].value;
+
+                            if dest.is_pointer_value() && !ty.is_reference_type(bin.ns) {
+                                bin.builder
+                                    .build_store(dest.into_pointer_value(), val)
+                                    .unwrap();
+                            } else {
+                                w.vars.get_mut(&res[i]).unwrap().value = val;
+                            }
+                        }
+                    }
+                } else if let (Some(value), Some(dest)) = (ret, res.first()) {
+                    w.vars.get_mut(dest).unwrap().value = value;
+                }
+
+                return;
+            }
+
+            let ret = ret.unwrap();
 
             let success = bin
                 .builder
