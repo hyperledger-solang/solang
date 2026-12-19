@@ -1109,14 +1109,10 @@ impl TargetCodegen for SorobanTarget {
                 .to_usize()
                 .expect("Unable to convert var_no to usize");
                 let var = ns.contracts[contract_no].variables.get(var_no).unwrap();
-                let storage_type_usize = match var
-                    .storage_type
-                    .clone()
-                    .expect("Unable to get storage type")
-                {
-                    pt::StorageType::Temporary(_) => 0,
-                    pt::StorageType::Persistent(_) => 1,
-                    pt::StorageType::Instance(_) => panic!(
+                let storage_type_usize = match &var.storage_type {
+                    Some(pt::StorageType::Temporary(_)) => 0,
+                    Some(pt::StorageType::Persistent(_)) | None => 1,
+                    Some(pt::StorageType::Instance(_)) => panic!(
                         "Calling extendTtl() on instance storage is not allowed. Use `extendInstanceTtl()` instead."
                     ),
                 };
