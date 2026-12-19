@@ -28,6 +28,7 @@ mod dynarray_elemops_struct;
 mod ed25519_verify;
 mod events;
 mod example_account;
+mod example_allowlist;
 mod example_atomic_multiswap;
 mod example_bls_signature;
 mod example_custom_types;
