@@ -107,7 +107,7 @@ fn struct_public_accessor_is_rejected() {
 fn unsupported_event_parameters_are_rejected() {
     let ns = compile_soroban(
         r#"contract test {
-    event Struct(Item data);
+    event Struct(Item indexed data);
     struct Item { uint64 value; }
     function go() public { emit Struct(Item({ value: 1 })); }
 }"#,
