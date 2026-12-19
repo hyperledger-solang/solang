@@ -2,7 +2,7 @@
 
 use super::{
     cfg::{ControlFlowGraph, Instr},
-    expression::{assign_single, emit_function_call, expression},
+    expression::{assign_single, emit_function_call, expression, storage_type},
     revert::revert,
     unused_variable::{
         should_remove_assignment, should_remove_variable, SideEffectsCheckParameters,
@@ -236,6 +236,7 @@ pub(crate) fn statement(
                 return;
             }
 
+            let storage_ty = storage_type(expr, ns);
             let var_expr = expression(expr, cfg, contract_no, Some(func), ns, vartab, opt, target);
 
             cfg.add(
@@ -243,6 +244,7 @@ pub(crate) fn statement(
                 Instr::ClearStorage {
                     ty: ty.clone(),
                     storage: var_expr,
+                    storage_type: storage_ty,
                 },
             );
         }

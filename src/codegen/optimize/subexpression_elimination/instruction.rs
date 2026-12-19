@@ -279,9 +279,14 @@ impl<'a, 'b: 'a> AvailableExpressionSet<'a> {
                 storage_type: storage_type.clone(),
             },
 
-            Instr::ClearStorage { ty, storage } => Instr::ClearStorage {
+            Instr::ClearStorage {
+                ty,
+                storage,
+                storage_type,
+            } => Instr::ClearStorage {
                 ty: ty.clone(),
                 storage: self.regenerate_expression(storage, ave, cst).1,
+                storage_type: storage_type.clone(),
             },
 
             Instr::SetStorage {
