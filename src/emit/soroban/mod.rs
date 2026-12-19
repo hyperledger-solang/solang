@@ -491,6 +491,15 @@ impl SorobanTarget {
             for p in cfg.params.iter() {
                 Self::collect_struct_deps(&p.ty, ns, &mut structs);
             }
+            if let ASTFunction::SolidityFunction(function_no) = cfg.function_no {
+                let returns = &ns.functions[function_no].returns;
+                if returns.len() > 1 {
+                    for ret in returns.iter() {
+                        Self::collect_struct_deps(&ret.ty, ns, &mut structs);
+                    }
+                    continue;
+                }
+            }
             for p in cfg.returns.iter() {
                 Self::collect_struct_deps(&p.ty, ns, &mut structs);
             }
