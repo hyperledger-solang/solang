@@ -75,6 +75,7 @@ mod timelock;
 mod timestamp;
 mod to_xdr;
 mod token;
+mod try_catch;
 mod ttl;
 mod udvt;
 mod unsupported_parameters;
