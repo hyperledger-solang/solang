@@ -393,6 +393,62 @@ fn revert_if(cond: Expression, name: &str, cfg: &mut ControlFlowGraph, vartab: &
     cfg.set_basic_block(valid);
 }
 
+/// Bounds-check an array/bytes index so values outside `0..=u32::MAX` revert
+/// rather than silently truncating when converted to a Soroban `U32` index.
+pub(super) fn encode_u32_index(
+    loc: &Loc,
+    index: Expression,
+    cfg: &mut ControlFlowGraph,
+    vartab: &mut Vartable,
+    ns: &Namespace,
+) -> Expression {
+    let ty = index.ty();
+    let idx = save_in_temp(index, ty.clone(), cfg, vartab);
+    match ty {
+        Type::Uint(bits) if bits > 32 => {
+            let oob = Expression::More {
+                loc: *loc,
+                signed: false,
+                left: idx.clone().into(),
+                right: Box::new(Expression::NumberLiteral {
+                    loc: *loc,
+                    ty: ty.clone(),
+                    value: BigInt::from(u32::MAX),
+                }),
+            };
+            revert_if(oob, "index_oob", cfg, vartab);
+        }
+        Type::Int(bits) => {
+            let neg = Expression::Less {
+                loc: *loc,
+                signed: true,
+                left: idx.clone().into(),
+                right: Box::new(Expression::NumberLiteral {
+                    loc: *loc,
+                    ty: ty.clone(),
+                    value: BigInt::zero(),
+                }),
+            };
+            revert_if(neg, "index_neg", cfg, vartab);
+            if bits > 32 {
+                let oob = Expression::More {
+                    loc: *loc,
+                    signed: true,
+                    left: idx.clone().into(),
+                    right: Box::new(Expression::NumberLiteral {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        value: BigInt::from(u32::MAX),
+                    }),
+                };
+                revert_if(oob, "index_oob", cfg, vartab);
+            }
+        }
+        _ => {}
+    }
+    soroban_encode_arg(idx.cast(&Type::Uint(32), ns), cfg, vartab, ns)
+}
+
 pub fn soroban_storage_decode_arg(
     arg: Expression,
     wrapper_cfg: &mut ControlFlowGraph,
