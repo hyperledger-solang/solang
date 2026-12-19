@@ -396,8 +396,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -423,8 +423,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -451,8 +451,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -477,8 +477,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -509,8 +509,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -541,8 +541,8 @@ pub(crate) fn eval_constants_in_expression(
             base,
             exp,
         } => {
-            let base = eval_constants_in_expression(base, diagnostics).0;
-            let exp = eval_constants_in_expression(exp, diagnostics).0;
+            let base = eval_operand(base, diagnostics);
+            let exp = eval_operand(exp, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -579,8 +579,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -619,8 +619,8 @@ pub(crate) fn eval_constants_in_expression(
             right,
             sign: _,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -657,8 +657,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -683,8 +683,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -709,8 +709,8 @@ pub(crate) fn eval_constants_in_expression(
             left,
             right,
         } => {
-            let left = eval_constants_in_expression(left, diagnostics).0;
-            let right = eval_constants_in_expression(right, diagnostics).0;
+            let left = eval_operand(left, diagnostics);
+            let right = eval_operand(right, diagnostics);
 
             if let (
                 Some(Expression::NumberLiteral { value: left, .. }),
@@ -730,7 +730,7 @@ pub(crate) fn eval_constants_in_expression(
             }
         }
         Expression::ZeroExt { loc, to, expr } => {
-            let expr = eval_constants_in_expression(expr, diagnostics).0;
+            let expr = eval_operand(expr, diagnostics);
             if let Some(Expression::NumberLiteral { value, .. }) = expr {
                 (
                     Some(Expression::NumberLiteral {
@@ -745,7 +745,7 @@ pub(crate) fn eval_constants_in_expression(
             }
         }
         Expression::SignExt { loc, to, expr } => {
-            let expr = eval_constants_in_expression(expr, diagnostics).0;
+            let expr = eval_operand(expr, diagnostics);
             if let Some(Expression::NumberLiteral { value, .. }) = expr {
                 (
                     Some(Expression::NumberLiteral {
@@ -762,6 +762,57 @@ pub(crate) fn eval_constants_in_expression(
         Expression::NumberLiteral { .. } => (Some(expr.clone()), true),
         _ => (None, true),
     }
+}
+
+/// Fold an operand of a constant expression. An `unchecked` arithmetic operand wraps around
+/// at the width of its type, as it does at runtime, before it is used by the outer expression:
+/// `unchecked { uint8(2) ** uint8(8) }` is 0, not 256. The outermost result is left as it is, so
+/// the overflow diagnostics for the whole expression are unchanged.
+fn eval_operand(expr: &Expression, diagnostics: &mut Diagnostics) -> Option<Expression> {
+    let folded = eval_constants_in_expression(expr, diagnostics).0;
+
+    let unchecked = matches!(
+        expr,
+        Expression::Add {
+            unchecked: true,
+            ..
+        } | Expression::Subtract {
+            unchecked: true,
+            ..
+        } | Expression::Multiply {
+            unchecked: true,
+            ..
+        } | Expression::Power {
+            unchecked: true,
+            ..
+        }
+    );
+
+    match folded {
+        Some(Expression::NumberLiteral { loc, ty, value }) if unchecked => {
+            let value = wrap_to_type(value, &ty);
+            Some(Expression::NumberLiteral { loc, ty, value })
+        }
+        folded => folded,
+    }
+}
+
+/// Wrap `value` around to the range of the integer type `ty`
+fn wrap_to_type(value: BigInt, ty: &Type) -> BigInt {
+    let (bits, signed) = match ty {
+        Type::Uint(bits) => (*bits, false),
+        Type::Int(bits) => (*bits, true),
+        _ => return value,
+    };
+
+    let modulus = BigInt::one() << bits as usize;
+    let mut wrapped = ((value % &modulus) + &modulus) % &modulus;
+
+    if signed && wrapped >= (BigInt::one() << (bits as usize - 1)) {
+        wrapped -= modulus;
+    }
+
+    wrapped
 }
 
 /// Function that takes a BigInt and an expected type. If the number of bits in the type required to represent the BigInt is not sufficient, it will return a diagnostic.
