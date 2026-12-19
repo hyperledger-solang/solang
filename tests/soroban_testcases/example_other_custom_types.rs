@@ -3,8 +3,8 @@
 use crate::build_solidity;
 use soroban_sdk::testutils::Events as _;
 use soroban_sdk::{
-    contracttype, Address, Bytes, BytesN, FromVal, IntoVal, String as SString, TryFromVal,
-    Vec as SVec, I256, U256,
+    contracttype, Address, Bytes, BytesN, FromVal, IntoVal, Map, String as SString, Symbol,
+    TryFromVal, Val, Vec as SVec, I256, U256,
 };
 
 #[contracttype]
@@ -196,7 +196,11 @@ fn example_other_custom_types_auth_emits_event_and_echoes() {
     let events = env.events().all();
     assert_eq!(events.len(), 1);
     let (_, _topics, data) = events.get(0).unwrap();
-    let got = SString::from_val(env, &data);
+    // Non-indexed fields are packed into Map { world: <string> }.
+    let world_val = Map::<Symbol, Val>::from_val(env, &data)
+        .get(Symbol::new(env, "world"))
+        .unwrap();
+    let got = SString::from_val(env, &world_val);
     assert_eq!(got, world);
 }
 

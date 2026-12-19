@@ -2053,6 +2053,64 @@ fn encode_struct_map(
     map_expr
 }
 
+/// Pack non-indexed event fields into one `data` `Val`, mirroring the
+/// soroban-sdk default `data_format = "map"` (`derive_event.rs`): a `MapObject`
+/// keyed by field-name `Symbol`, each value an already-encoded `Val`. The host's
+/// `map_put` keeps the map sorted by key, matching the SDK's
+/// `map_new_from_slices` contract. An empty field list yields `Val::VOID` (the
+/// SDK idiom for "no data"), never a numeric sentinel.
+pub(crate) fn soroban_encode_event_data(
+    fields: Vec<(String, Expression)>,
+    loc: pt::Loc,
+    cfg: &mut ControlFlowGraph,
+    vartab: &mut Vartable,
+    ns: &Namespace,
+) -> Expression {
+    if fields.is_empty() {
+        // Val::VOID: tag 2 in the low 8 bits, empty body.
+        return Expression::NumberLiteral {
+            loc,
+            ty: Type::Uint(64),
+            value: BigInt::from(tags::VOID),
+        };
+    }
+
+    let map_var = vartab.temp_name("event_data_map", &Type::Uint(64));
+    cfg.add(
+        vartab,
+        Instr::Call {
+            res: vec![map_var],
+            return_tys: vec![Type::Uint(64)],
+            call: InternalCallTy::HostFunction {
+                name: HostFunctions::MapNew.name().to_string(),
+            },
+            args: vec![],
+        },
+    );
+    let map_expr = Expression::Variable {
+        loc,
+        ty: Type::Uint(64),
+        var_no: map_var,
+    };
+
+    for (name, value) in fields {
+        let key = struct_field_key(&name, loc, cfg, vartab, ns);
+        cfg.add(
+            vartab,
+            Instr::Call {
+                res: vec![map_var],
+                return_tys: vec![Type::Uint(64)],
+                call: InternalCallTy::HostFunction {
+                    name: HostFunctions::MapPut.name().to_string(),
+                },
+                args: vec![map_expr.clone(), key, value],
+            },
+        );
+    }
+
+    map_expr
+}
+
 fn encode_struct_storage(
     item: Expression,
     cfg: &mut ControlFlowGraph,
