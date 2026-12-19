@@ -1754,7 +1754,7 @@ pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace
 pub(super) fn validate_event_abi_types(contract_no: usize, ns: &mut Namespace) {
     for event_no in ns.contracts[contract_no].emits_events.clone() {
         for field in &ns.events[event_no].fields {
-            if let Some(unsupported_type) = unsupported_event_type(&field.ty, ns) {
+            if let Some(unsupported_type) = unsupported_event_type(&field.ty, field.indexed, ns) {
                 ns.diagnostics.push(Diagnostic::error(
                     field.ty_loc.unwrap_or(field.loc),
                     format!(
@@ -1860,9 +1860,10 @@ fn unsupported_accessor_type(ty: &Type, ns: &Namespace) -> Option<String> {
     }
 }
 
-fn unsupported_event_type(ty: &Type, ns: &Namespace) -> Option<String> {
+fn unsupported_event_type(ty: &Type, indexed: bool, ns: &Namespace) -> Option<String> {
     match ty {
-        Type::Struct(_) => Some(ty.to_string(ns)),
+        Type::Struct(_) if indexed => Some(ty.to_string(ns)),
+        Type::Struct(_) => soroban_struct_field_unsupported(ty, ns).map(|_| ty.to_string(ns)),
         _ => None,
     }
 }
@@ -2216,6 +2217,10 @@ pub(crate) fn soroban_default_handle(
             soroban_fixed_array_default_vec(loc, ty, cfg, vartab, ns)
         }
         Type::Mapping(..) => map::soroban_map_new(loc, ty, cfg, vartab),
+        Type::UserType(n) => {
+            let inner = ns.user_types[*n].ty.clone();
+            soroban_as_handle(soroban_default_handle(loc, &inner, cfg, vartab, ns), ty)
+        }
         _ => unreachable!("Type has no default storage value"),
     }
 }
