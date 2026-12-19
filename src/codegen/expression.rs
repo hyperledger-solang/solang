@@ -1123,7 +1123,29 @@ pub fn expression(
             } else if matches!(to, Type::String | Type::DynamicBytes)
                 && matches!(expr.ty(), Type::String | Type::DynamicBytes)
             {
-                expression(expr, cfg, contract_no, func, ns, vartab, opt, target)
+                let inner = expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
+
+                // `string` and `bytes` share a memory representation, so the conversion is
+                // free. On Soroban they become different host objects (String and Bytes) when
+                // stored, emitted or passed on, so the target type has to be kept.
+                // A variable keeps its identity (so that `bytes(s).push(..)` still pushes to
+                // it) and only takes the new type.
+                if ns.target == Target::Soroban && inner.ty() != *to {
+                    match inner {
+                        Expression::Variable { loc, var_no, .. } => Expression::Variable {
+                            loc,
+                            ty: to.clone(),
+                            var_no,
+                        },
+                        inner => Expression::Cast {
+                            loc: *loc,
+                            ty: to.clone(),
+                            expr: Box::new(inner),
+                        },
+                    }
+                } else {
+                    inner
+                }
             } else {
                 Expression::Cast {
                     loc: *loc,
