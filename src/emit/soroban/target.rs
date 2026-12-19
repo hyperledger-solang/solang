@@ -269,99 +269,29 @@ impl<'a> TargetRuntime<'a> for SorobanTarget {
 
     fn get_storage_bytes_subscript(
         &self,
-        bin: &Binary<'a>,
-        function: FunctionValue,
-        slot: IntValue<'a>,
-        index: IntValue<'a>,
+        _bin: &Binary<'a>,
+        _function: FunctionValue,
+        _slot: IntValue<'a>,
+        _index: IntValue<'a>,
         _loc: Loc,
     ) -> IntValue<'a> {
-        emit_context!(bin);
-
-        // Load BytesObject handle from persistent storage.
-        let bytes_obj = call!(
-            HostFunctions::GetContractData.name(),
-            &[slot.into(), i64_const!(1).into()],
-            "bytes_load"
-        )
-        .try_as_basic_value()
-        .left()
-        .unwrap()
-        .into_int_value();
-
-        let idx_encoded = encode_value(index, 32, 4, bin);
-
-        // bytes_get(handle, U32Val(i)) → U32Val(byte)
-        let raw = call!(
-            HostFunctions::BytesGet.name(),
-            &[bytes_obj.into(), idx_encoded.into()],
-            "bytes_get"
-        )
-        .try_as_basic_value()
-        .left()
-        .unwrap()
-        .into_int_value();
-
-        // Decode U32Val: shift right 32 and truncate to i8 (bytes1).
-        let shifted = bin
-            .builder
-            .build_right_shift(raw, i64_const!(32), false, "byte_raw")
-            .unwrap();
-        bin.builder
-            .build_int_truncate(shifted, bin.context.i8_type(), "byte_val")
-            .unwrap()
+        // All storage bytes subscripts are lowered in codegen now (bytes.rs:
+        // soroban_bytes_subscript_read), so no storage-bytes Subscript reaches emit.
+        unsupported_soroban(Loc::Codegen, "storage bytes subscript")
     }
 
     fn set_storage_bytes_subscript(
         &self,
-        bin: &Binary<'a>,
-        function: FunctionValue,
-        slot: IntValue<'a>,
-        index: IntValue<'a>,
-        value: IntValue<'a>,
+        _bin: &Binary<'a>,
+        _function: FunctionValue,
+        _slot: IntValue<'a>,
+        _index: IntValue<'a>,
+        _value: IntValue<'a>,
         _loc: Loc,
     ) {
-        emit_context!(bin);
-
-        // Load existing BytesObject handle from persistent storage.
-        let bytes_obj = call!(
-            HostFunctions::GetContractData.name(),
-            &[slot.into(), i64_const!(1).into()],
-            "bytes_load"
-        )
-        .try_as_basic_value()
-        .left()
-        .unwrap()
-        .into_int_value();
-
-        let idx_encoded = encode_value(index, 32, 4, bin);
-
-        // bytes1 value is i8; zero-extend to i32 for U32Val encoding.
-        let value = if value.get_type().get_bit_width() != 32 {
-            bin.builder
-                .build_int_z_extend(value, bin.context.i32_type(), "byte32")
-                .unwrap()
-        } else {
-            value
-        };
-        let val_encoded = encode_value(value, 32, 4, bin);
-
-        // bytes_put(handle, U32Val(i), U32Val(byte)) → new BytesObject
-        let new_obj = call!(
-            HostFunctions::BytesPut.name(),
-            &[bytes_obj.into(), idx_encoded.into(), val_encoded.into()],
-            "bytes_put"
-        )
-        .try_as_basic_value()
-        .left()
-        .unwrap()
-        .into_int_value();
-
-        // Write the new handle back to persistent storage.
-        call!(
-            HostFunctions::PutContractData.name(),
-            &[slot.into(), new_obj.into(), i64_const!(1).into()],
-            "bytes_store"
-        );
+        // All storage bytes subscript writes are lowered in codegen now (bytes.rs:
+        // soroban_storage_bytes_subscript_write), so no SetStorageBytes reaches emit.
+        unsupported_soroban(Loc::Codegen, "storage bytes subscript write")
     }
 
     fn storage_subscript(

@@ -3833,7 +3833,7 @@ fn array_subscript(
 ) -> Expression {
     if array_ty.is_storage_bytes() {
         if ns.target == Target::Soroban {
-            if let Some(byte) = soroban_bytes_subscript_read(
+            return soroban_bytes_subscript_read(
                 array,
                 index,
                 elem_ty,
@@ -3844,9 +3844,7 @@ fn array_subscript(
                 vartab,
                 opt,
                 target,
-            ) {
-                return byte;
-            }
+            );
         }
         return Expression::Subscript {
             loc: *loc,
