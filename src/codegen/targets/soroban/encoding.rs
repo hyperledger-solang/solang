@@ -449,6 +449,16 @@ pub fn soroban_encode_arg(
         return soroban_encode_arg(item.cast(&inner, ns), cfg, vartab, ns);
     }
 
+    if matches!(item.ty(), Type::FunctionSelector) {
+        let sel_len = ns.target.selector_length();
+        let as_bytes = Expression::Cast {
+            loc: item.loc(),
+            ty: Type::Bytes(sel_len),
+            expr: Box::new(item),
+        };
+        return soroban_encode_arg(as_bytes, cfg, vartab, ns);
+    }
+
     if let Type::Bytes(n) = item.ty() {
         let as_dyn = Expression::BytesCast {
             loc: item.loc(),
