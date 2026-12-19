@@ -37,6 +37,10 @@ pub(crate) struct SorobanTarget;
 
 impl TargetCodegen for SorobanTarget {
     fn validate_contract(&self, contract_no: usize, ns: &mut Namespace) {
+        validate_exported_names(contract_no, ns);
+        if ns.diagnostics.any_errors() {
+            return;
+        }
         validate_accessor_abi_types(contract_no, ns);
         if ns.diagnostics.any_errors() {
             return;
@@ -1731,6 +1735,60 @@ pub(crate) fn soroban_address_compare(
             left: Box::new(ordering),
             right: Box::new(zero),
         }
+    }
+}
+
+const SOROBAN_MAX_FUNCTION_NAME_LEN: usize = 32;
+const SOROBAN_MAX_PARAM_NAME_LEN: usize = 30;
+
+fn validate_exported_names(contract_no: usize, ns: &mut Namespace) {
+    let mut diagnostics = Vec::new();
+
+    for &func_no in ns.contracts[contract_no].all_functions.keys() {
+        let func = &ns.functions[func_no];
+
+        if !ns.function_externally_callable(contract_no, Some(func_no)) {
+            continue;
+        }
+
+        if func.ty != pt::FunctionTy::Constructor {
+            let exported_name = if func.mangled_name_contracts.contains(&contract_no) {
+                func.mangled_name.as_str()
+            } else {
+                func.id.name.as_str()
+            };
+
+            if exported_name.len() > SOROBAN_MAX_FUNCTION_NAME_LEN {
+                diagnostics.push(Diagnostic::error(
+                    func.loc_prototype,
+                    format!(
+                        "Soroban function name '{exported_name}' exceeds maximum length of \
+                         {SOROBAN_MAX_FUNCTION_NAME_LEN} bytes (found {})",
+                        exported_name.len()
+                    ),
+                ));
+            }
+        }
+
+        for param in func.params.as_ref() {
+            if let Some(id) = &param.id {
+                if id.name.len() > SOROBAN_MAX_PARAM_NAME_LEN {
+                    diagnostics.push(Diagnostic::error(
+                        id.loc,
+                        format!(
+                            "Soroban function parameter name '{}' exceeds maximum length of \
+                             {SOROBAN_MAX_PARAM_NAME_LEN} bytes (found {})",
+                            id.name,
+                            id.name.len()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    for diagnostic in diagnostics {
+        ns.diagnostics.push(diagnostic);
     }
 }
 
