@@ -1639,7 +1639,14 @@ pub(crate) fn soroban_storage_array_length_ast(
 
     let (_, path, storage_type) =
         lower_storage_path(array, cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    // A path through a mapping must be read with map_get (and a default for a missing key),
+    // exactly like soroban_storage_load does; vec_get on a map handle traps.
+    let handle = if path.idxs.iter().any(|i| matches!(i, Idx::Map { .. })) {
+        let array_ty = array.ty().deref_any().clone();
+        path_load_map(&path, &array_ty, &storage_type, cfg, vartab, ns)
+    } else {
+        path_load(&path, &storage_type, cfg, vartab, ns)
+    };
     Some(match len_kind {
         LengthKind::Vec => arrays::soroban_vec_len(&array.loc(), ty, handle, cfg, vartab, ns),
         LengthKind::Bytes => bytes::soroban_obj_length(
