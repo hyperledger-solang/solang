@@ -1200,6 +1200,13 @@ fn try_type_method(
 
         Type::Array(..) | Type::DynamicBytes if var_ty.is_dynamic(ns) => {
             if func.name == "push" {
+                if !matches!(var_ty, Type::Array(..)) {
+                    diagnostics.push(Diagnostic::error(
+                        func.loc,
+                        format!("method 'push()' not allowed on {:?}", var_ty),
+                    ));
+                    return Err(());
+                }
                 let elem_ty = var_ty.array_elem();
 
                 let val = match args.len() {

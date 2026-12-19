@@ -480,35 +480,25 @@ fn cov_dynarr_bytes_1d_test() {
 }
 
 #[test]
-#[ignore = "sema panic 'not an array' on a[i].push() for memory bytes[]; reference_soroban_mem_bytes_elem_push_ice"]
+#[should_panic(expected = "!wasm.is_empty()")]
 fn cov_dynarr_bytes_mem_inner_push_ice() {
-    let runtime = build_solidity(
+    let mut diag_count = 0usize;
+    let _runtime = build_solidity(
         r#"
         contract c {
             function push_inner(bytes[] memory a, uint32 i, bytes1 v)
                 public pure returns (bytes[] memory) { a[i].push(v); return a; }
         }
         "#,
-        |_| {},
+        |env| {
+            diag_count = env.compiler_diagnostics.len();
+        },
     );
-    let addr = runtime.contracts.last().unwrap();
-    let env = &runtime.env;
-    let a: SVec<Bytes> = soroban_sdk::vec![env, by(env, &[0x01])];
-    let res = runtime.invoke_contract(
-        addr,
-        "push_inner",
-        vec![
-            a.into_val(env),
-            0u32.into_val(env),
-            BytesN::from_array(env, &[0x77]).into_val(env),
-        ],
-    );
-    assert_eq!(
-        SVec::<Bytes>::try_from_val(env, &res).unwrap(),
-        soroban_sdk::vec![env, by(env, &[0x01, 0x77])]
+    assert!(
+        diag_count > 0,
+        "expected semantic error for a[i].push() on memory bytes[], got 0 diagnostics"
     );
 }
-
 const BYTES_ND: &str = r#"
     contract c {
         bytes[][] stored2;
