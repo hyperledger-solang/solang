@@ -991,7 +991,12 @@ fn bytes32_event() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] = event-name Symbol "H"; no indexed fields.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "H")
+    );
     // Non-indexed fields are packed into Map { value: <bytes32> }.
     let value = Map::<Symbol, Val>::from_val(&src.env, &data)
         .get(Symbol::new(&src.env, "value"))
