@@ -46,12 +46,17 @@ fn example_events_emits_correct_topic_and_data() {
         assert_eq!(events.len(), 1);
         let (_, topics, data) = events.get(0).unwrap();
 
-        assert_eq!(topics.len(), 2);
+        // topic[0] = event-name Symbol, then the two indexed string fields.
+        assert_eq!(topics.len(), 3);
+        assert_eq!(
+            Symbol::from_val(env, &topics.get(0).unwrap()),
+            Symbol::new(env, "IncrementEvent")
+        );
         let action: soroban_sdk::String =
-            soroban_sdk::String::from_val(env, &topics.get(0).unwrap());
+            soroban_sdk::String::from_val(env, &topics.get(1).unwrap());
         assert_eq!(action.to_string(), "COUNTER");
         let method: soroban_sdk::String =
-            soroban_sdk::String::from_val(env, &topics.get(1).unwrap());
+            soroban_sdk::String::from_val(env, &topics.get(2).unwrap());
         assert_eq!(method.to_string(), "increment");
         // The lone non-indexed `count` field is packed into Map { count: <u32> }.
         let map = Map::<Symbol, Val>::from_val(env, &data);

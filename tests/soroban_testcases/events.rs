@@ -21,7 +21,12 @@ fn emit_event_no_topics() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] is the event-name Symbol; there are no indexed fields.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "Transfer")
+    );
     // Non-indexed fields are packed into a Map keyed by field name (uniform
     // data_format = "map"), so a single `value` field becomes Map { value: 42 }.
     let map = Map::<Symbol, Val>::from_val(&src.env, &data);
@@ -52,9 +57,14 @@ fn emit_event_with_topic() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 1);
+    // topic[0] = event-name Symbol, topic[1] = indexed `from`.
+    assert_eq!(topics.len(), 2);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "Transfer")
+    );
     let expected_topic: Val = 1_u64.into_val(&src.env);
-    assert!(expected_topic.shallow_eq(&topics.get(0).unwrap()));
+    assert!(expected_topic.shallow_eq(&topics.get(1).unwrap()));
     // The lone non-indexed `value` field is packed into Map { value: 42 }.
     let map = Map::<Symbol, Val>::from_val(&src.env, &data);
     assert_eq!(map.len(), 1);
@@ -82,7 +92,12 @@ fn emit_event_struct_data() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] = event-name Symbol "E"; no indexed fields.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "E")
+    );
 
     // The non-indexed struct field `s` is wrapped: data = Map { s: Map{a, b} }.
     let outer = Map::<Symbol, Val>::from_val(&src.env, &data);
@@ -117,7 +132,12 @@ fn emit_event_nested_struct_data() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] = event-name Symbol "E"; no indexed fields.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "E")
+    );
 
     // The non-indexed struct field `o` is wrapped: data = Map { o: Map{inner, y} }.
     let data_map = Map::<Symbol, Val>::from_val(&src.env, &data);
@@ -137,7 +157,6 @@ fn emit_event_nested_struct_data() {
     );
 }
 
-// Phase 1 (P1): every non-indexed field must survive, packed into one data Map.
 #[test]
 fn emit_event_multiple_data_fields() {
     let src = build_solidity(
@@ -154,7 +173,12 @@ fn emit_event_multiple_data_fields() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] = event-name Symbol "E"; no indexed fields.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "E")
+    );
 
     let map = Map::<Symbol, Val>::from_val(&src.env, &data);
     assert_eq!(map.len(), 3);
@@ -172,8 +196,6 @@ fn emit_event_multiple_data_fields() {
     ));
 }
 
-// Phase 1 (P2): an event with no non-indexed fields emits Val::VOID, not a
-// numeric sentinel; a topic-only event still carries its topic.
 #[test]
 fn emit_event_no_data() {
     let src = build_solidity(
@@ -192,20 +214,28 @@ fn emit_event_no_data() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] = event-name Symbol "Ping"; no indexed fields, data is VOID.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "Ping")
+    );
     assert!(Val::VOID.to_val().shallow_eq(&data));
 
     src.invoke_contract(addr, "g", vec![7_u64.into_val(&src.env)]);
     let events = src.env.events().all();
     let (_, topics, data) = events.last().unwrap();
-    assert_eq!(topics.len(), 1);
+    // topic[0] = event-name Symbol "PingTopic", topic[1] = indexed `who`.
+    assert_eq!(topics.len(), 2);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "PingTopic")
+    );
     let expected_topic: Val = 7_u64.into_val(&src.env);
-    assert!(expected_topic.shallow_eq(&topics.get(0).unwrap()));
+    assert!(expected_topic.shallow_eq(&topics.get(1).unwrap()));
     assert!(Val::VOID.to_val().shallow_eq(&data));
 }
 
-// Phase 1 (P1 × #2080): a struct field and a trailing scalar must both appear in
-// the data Map — the trailing scalar must not be dropped.
 #[test]
 fn emit_event_struct_and_scalar() {
     let src = build_solidity(
@@ -223,7 +253,12 @@ fn emit_event_struct_and_scalar() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] = event-name Symbol "E"; no indexed fields.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "E")
+    );
 
     let map = Map::<Symbol, Val>::from_val(&src.env, &data);
     assert_eq!(map.len(), 2);
@@ -240,4 +275,68 @@ fn emit_event_struct_and_scalar() {
         u64::from_val(&src.env, &map.get(Symbol::new(&src.env, "x")).unwrap()),
         9
     );
+}
+
+#[test]
+fn emit_event_identity_topic() {
+    let src = build_solidity(
+        r#"contract Identity {
+            event Transfer(uint64 indexed from, uint64 indexed to, uint64 value);
+            event Approval(uint64 indexed owner, uint64 indexed spender, uint64 value);
+            function t(uint64 to, uint64 v) public { emit Transfer(1, to, v); }
+            function a(uint64 sp, uint64 v) public { emit Approval(1, sp, v); }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+
+    src.invoke_contract(
+        addr,
+        "t",
+        vec![2_u64.into_val(&src.env), 9_u64.into_val(&src.env)],
+    );
+    let events = src.env.events().all();
+    let (_, topics, _) = events.last().unwrap();
+    // topic[0] = "Transfer", then the two indexed addresses.
+    assert_eq!(topics.len(), 3);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "Transfer")
+    );
+
+    src.invoke_contract(
+        addr,
+        "a",
+        vec![3_u64.into_val(&src.env), 9_u64.into_val(&src.env)],
+    );
+    let events = src.env.events().all();
+    let (_, topics, _) = events.last().unwrap();
+    assert_eq!(topics.len(), 3);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "Approval")
+    );
+}
+
+#[test]
+fn emit_event_anonymous() {
+    let src = build_solidity(
+        r#"contract Anon {
+            event A(uint64 indexed id) anonymous;
+            function f(uint64 id) public { emit A(id); }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    src.invoke_contract(addr, "f", vec![7_u64.into_val(&src.env)]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, _) = events.get(0).unwrap();
+    // No name topic: the lone topic is the indexed `id`.
+    assert_eq!(topics.len(), 1);
+    let expected_topic: Val = 7_u64.into_val(&src.env);
+    assert!(expected_topic.shallow_eq(&topics.get(0).unwrap()));
 }
