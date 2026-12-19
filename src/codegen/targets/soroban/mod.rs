@@ -1553,7 +1553,13 @@ pub(crate) fn soroban_storage_incdec(
     let (_, path, storage_type) =
         lower_storage_path(var, cfg, contract_no, func, ns, vartab, opt, target);
 
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    // A path through a mapping must be read with map_get (and a default for a missing key),
+    // exactly like soroban_storage_load does; vec_get on a map handle traps.
+    let handle = if path.idxs.iter().any(|i| matches!(i, Idx::Map { .. })) {
+        path_load_map(&path, ty, &storage_type, cfg, vartab, ns)
+    } else {
+        path_load(&path, &storage_type, cfg, vartab, ns)
+    };
     let old = soroban_storage_decode_arg(handle, cfg, vartab, ns, Some(ty.clone()));
     let old_no = vartab.temp_anonymous(ty);
     cfg.add(
