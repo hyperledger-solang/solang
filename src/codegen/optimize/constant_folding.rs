@@ -119,13 +119,18 @@ pub fn constant_folding(cfg: &mut ControlFlowGraph, dry_run: bool, ns: &mut Name
                         cfg.blocks[block_no].instr[instr_no] = Instr::Print { expr };
                     }
                 }
-                Instr::ClearStorage { ty, storage } => {
+                Instr::ClearStorage {
+                    ty,
+                    storage,
+                    storage_type,
+                } => {
                     let (storage, _) = expression(storage, Some(&vars), cfg, ns);
 
                     if !dry_run {
                         cfg.blocks[block_no].instr[instr_no] = Instr::ClearStorage {
                             ty: ty.clone(),
                             storage,
+                            storage_type: storage_type.clone(),
                         };
                     }
                 }

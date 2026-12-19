@@ -1473,6 +1473,7 @@ impl<'a> TargetRuntime<'a> for PolkadotTarget {
         ty: &Type,
         slot: &mut IntValue<'a>,
         function: FunctionValue<'a>,
+        _storage_type: &Option<StorageType>,
     ) {
         let slot_ptr = bin.builder.build_alloca(slot.get_type(), "slot").unwrap();
 
