@@ -96,10 +96,32 @@ pub fn soroban_encode(
     let mut encoded_items = Vec::new();
 
     for (arg_no, item) in args.iter().enumerate() {
-        let var = if matches!(
-            item,
-            Expression::AllocDynamicBytes { .. } | Expression::BytesLiteral { .. }
-        ) {
+        // Only a string literal in callee-name position is a Soroban
+        // Symbol: the first argument of an external-call payload (also
+        // the abi.encode("transfer", ...) idiom for .call(payload)), or a
+        // compiler-generated auth-context map key (Loc::Codegen, which
+        // user literals never carry). Every other literal must go through
+        // the normal encoding for its type: a bytes32 literal is a Bytes
+        // object, a string literal a String object, and so on.
+        let var = if (arg_no == 0
+            && matches!(
+                item,
+                Expression::BytesLiteral {
+                    ty: Type::String,
+                    ..
+                } | Expression::AllocDynamicBytes {
+                    ty: Type::String,
+                    ..
+                }
+            ))
+            || matches!(
+                item,
+                Expression::BytesLiteral {
+                    loc: Loc::Codegen,
+                    ty: Type::String,
+                    ..
+                }
+            ) {
             encode_as_symbol(item.clone(), cfg, vartab, ns)
         } else {
             soroban_encode_arg(item.clone(), cfg, vartab, ns)

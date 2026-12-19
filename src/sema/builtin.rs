@@ -1290,6 +1290,17 @@ pub(super) fn resolve_namespace_call(
             resolved_args.push(expr);
         }
 
+        // The function name becomes a Soroban Symbol in the auth context,
+        // so it must be known at compile time.
+        if !matches!(resolved_args.get(1), Some(Expression::BytesLiteral { .. })) {
+            diagnostics.push(Diagnostic::error(
+                args.get(1).map_or(*loc, |arg| arg.loc()),
+                "authAsCurrContract function name must be a string literal".to_string(),
+            ));
+
+            return Err(());
+        }
+
         return Ok(Expression::Builtin {
             loc: *loc,
             tys: Vec::new(),
