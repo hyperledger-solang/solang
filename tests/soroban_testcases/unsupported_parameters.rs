@@ -89,3 +89,72 @@ fn unsupported_event_parameters_are_rejected() {
     assert!(errors.iter().any(|diagnostic| diagnostic.message
         == "type 'struct test.Item' is not supported as a Soroban event parameter"));
 }
+
+#[test]
+fn exported_struct_spec_limits_are_validated() {
+    let ns = compile_soroban(
+        r#"contract C {
+            struct ThisStructNameIsDefinitelyWayLongerThanSixtyBytesLimitOnSoroban { uint64 a; }
+            function f(ThisStructNameIsDefinitelyWayLongerThanSixtyBytesLimitOnSoroban memory s) public pure returns (uint64) {
+                return s.a;
+            }
+        }"#,
+    );
+    let errors: Vec<_> = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0]
+        .message
+        .contains("exceeds maximum length of 60 bytes"));
+
+    let ns = compile_soroban(
+        r#"contract C {
+            struct S { uint64 this_struct_field_name_exceeds_thirty_bytes; }
+            function f(S memory s) public pure returns (uint64) {
+                return s.this_struct_field_name_exceeds_thirty_bytes;
+            }
+        }"#,
+    );
+    let errors: Vec<_> = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0]
+        .message
+        .contains("exceeds maximum length of 30 bytes"));
+
+    let fields: String = (1..=51).map(|i| format!("uint32 f{i:02}; ")).collect();
+    let src = format!(
+        "contract C {{ struct Big {{ {fields} }} function f(Big memory b) public pure returns (uint32) {{ return b.f01; }} }}"
+    );
+    let ns = compile_soroban(&src);
+    let errors: Vec<_> = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("exceeding maximum of 50 fields"));
+
+    // Internal-only struct with >30-byte field name is allowed.
+    let ns = compile_soroban(
+        r#"contract C {
+            struct InternalOnly { uint64 this_struct_field_name_exceeds_thirty_bytes; }
+            function f() public pure returns (uint64) {
+                InternalOnly memory s = InternalOnly(7);
+                return s.this_struct_field_name_exceeds_thirty_bytes;
+            }
+        }"#,
+    );
+    let errors: Vec<_> = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
