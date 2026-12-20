@@ -32,6 +32,7 @@ mod example_atomic_multiswap;
 mod example_bls_signature;
 mod example_custom_types;
 mod example_deployer;
+mod example_english_auction;
 mod example_eth_abi;
 mod example_events;
 mod example_groth16_verifier;
