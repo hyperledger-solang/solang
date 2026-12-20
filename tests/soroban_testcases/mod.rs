@@ -17,6 +17,7 @@ mod bytes_fail;
 mod bytes_pass;
 mod composite_arrays;
 mod composite_bytes;
+mod compound_assign_eval_once;
 mod constructor;
 mod contract_types;
 mod cross_contract_calls;

@@ -611,21 +611,41 @@ pub fn expression(
                 }
             }
 
-            let mut cfg_right = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
+            // In compound assignments (e.g. `arr[idx()] += 5`), sema clones the LHS into
+            // both `left` and the inner load of `right`. Hoist any non-trivial subscript
+            // index expressions once into temporaries so they are not evaluated twice.
+            let hoisted = if has_non_trivial_subscript_index(left)
+                && is_compound_assign_of(right, left)
+            {
+                let new_left =
+                    hoist_subscript_indices(left, cfg, contract_no, func, ns, vartab, opt, target);
+                let new_right = replace_compound_lhs(right, left, &new_left);
+                Some((new_left, new_right))
+            } else {
+                None
+            };
+
+            let (eff_left, eff_right) = match &hoisted {
+                Some((l, r)) => (l, r),
+                None => (left.as_ref(), right.as_ref()),
+            };
+
+            let mut cfg_right =
+                expression(eff_right, cfg, contract_no, func, ns, vartab, opt, target);
 
             // If an assignment where the left hand side is an array, call a helper function that updates the temp variable.
             if let ast::Expression::Variable {
                 ty: Type::Array(..),
                 var_no,
                 ..
-            } = &**left
+            } = eff_left
             {
                 // If cfg_right is an AllocDynamicArray(_,_,size,_), update it such that it becomes AllocDynamicArray(_,_,temp_var,_) to avoid repetitive expressions in the cfg.
                 cfg_right = handle_array_assign(cfg_right, cfg, vartab, *var_no);
             }
 
             assign_single(
-                left,
+                eff_left,
                 cfg_right,
                 cfg,
                 contract_no,
@@ -4383,4 +4403,167 @@ pub(crate) fn storage_type(expr: &ast::Expression, ns: &Namespace) -> Option<pt:
         }
         _ => None,
     }
+}
+
+fn is_trivial_index(expr: &ast::Expression) -> bool {
+    matches!(
+        expr,
+        ast::Expression::Variable { .. }
+            | ast::Expression::NumberLiteral { .. }
+            | ast::Expression::BoolLiteral { .. }
+            | ast::Expression::BytesLiteral { .. }
+    )
+}
+
+fn has_non_trivial_subscript_index(expr: &ast::Expression) -> bool {
+    match expr {
+        ast::Expression::Subscript { array, index, .. } => {
+            !is_trivial_index(index) || has_non_trivial_subscript_index(array)
+        }
+        ast::Expression::StructMember { expr, .. } => has_non_trivial_subscript_index(expr),
+        _ => false,
+    }
+}
+
+fn hoist_subscript_indices(
+    expr: &ast::Expression,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> ast::Expression {
+    match expr {
+        ast::Expression::Subscript {
+            loc,
+            ty,
+            array_ty,
+            array,
+            index,
+        } => {
+            let new_array =
+                hoist_subscript_indices(array, cfg, contract_no, func, ns, vartab, opt, target);
+            let new_index = if is_trivial_index(index) {
+                (**index).clone()
+            } else {
+                let idx_cfg = expression(index, cfg, contract_no, func, ns, vartab, opt, target);
+                let idx_ty = index.ty();
+                let tmp = vartab.temp_anonymous(&idx_ty);
+                cfg.add(
+                    vartab,
+                    Instr::Set {
+                        loc: index.loc(),
+                        res: tmp,
+                        expr: idx_cfg,
+                    },
+                );
+                ast::Expression::Variable {
+                    loc: index.loc(),
+                    ty: idx_ty,
+                    var_no: tmp,
+                }
+            };
+            ast::Expression::Subscript {
+                loc: *loc,
+                ty: ty.clone(),
+                array_ty: array_ty.clone(),
+                array: Box::new(new_array),
+                index: Box::new(new_index),
+            }
+        }
+        ast::Expression::StructMember {
+            loc,
+            ty,
+            expr: inner,
+            field,
+        } => ast::Expression::StructMember {
+            loc: *loc,
+            ty: ty.clone(),
+            expr: Box::new(hoist_subscript_indices(
+                inner,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            )),
+            field: *field,
+        },
+        other => other.clone(),
+    }
+}
+
+fn strip_loads<'a>(expr: &'a ast::Expression) -> &'a ast::Expression {
+    match expr {
+        ast::Expression::Load { expr, .. } | ast::Expression::StorageLoad { expr, .. } => {
+            strip_loads(expr)
+        }
+        other => other,
+    }
+}
+
+fn is_compound_assign_of(right: &ast::Expression, left: &ast::Expression) -> bool {
+    let inner_left = match right {
+        ast::Expression::Add { left, .. }
+        | ast::Expression::Subtract { left, .. }
+        | ast::Expression::Multiply { left, .. }
+        | ast::Expression::Divide { left, .. }
+        | ast::Expression::Modulo { left, .. }
+        | ast::Expression::BitwiseOr { left, .. }
+        | ast::Expression::BitwiseAnd { left, .. }
+        | ast::Expression::BitwiseXor { left, .. }
+        | ast::Expression::ShiftLeft { left, .. }
+        | ast::Expression::ShiftRight { left, .. } => left.as_ref(),
+        _ => return false,
+    };
+    strip_loads(inner_left) == left
+}
+
+fn replace_inner_load(
+    expr: &ast::Expression,
+    old_lhs: &ast::Expression,
+    new_lhs: &ast::Expression,
+) -> ast::Expression {
+    match expr {
+        ast::Expression::Load { loc, ty, expr } => ast::Expression::Load {
+            loc: *loc,
+            ty: ty.clone(),
+            expr: Box::new(replace_inner_load(expr, old_lhs, new_lhs)),
+        },
+        ast::Expression::StorageLoad { loc, ty, expr } => ast::Expression::StorageLoad {
+            loc: *loc,
+            ty: ty.clone(),
+            expr: Box::new(replace_inner_load(expr, old_lhs, new_lhs)),
+        },
+        other if other == old_lhs => new_lhs.clone(),
+        other => other.clone(),
+    }
+}
+
+fn replace_compound_lhs(
+    right: &ast::Expression,
+    old_lhs: &ast::Expression,
+    new_lhs: &ast::Expression,
+) -> ast::Expression {
+    let mut cloned = right.clone();
+    match &mut cloned {
+        ast::Expression::Add { left, .. }
+        | ast::Expression::Subtract { left, .. }
+        | ast::Expression::Multiply { left, .. }
+        | ast::Expression::Divide { left, .. }
+        | ast::Expression::Modulo { left, .. }
+        | ast::Expression::BitwiseOr { left, .. }
+        | ast::Expression::BitwiseAnd { left, .. }
+        | ast::Expression::BitwiseXor { left, .. }
+        | ast::Expression::ShiftLeft { left, .. }
+        | ast::Expression::ShiftRight { left, .. } => {
+            *left = Box::new(replace_inner_load(left, old_lhs, new_lhs));
+        }
+        _ => {}
+    }
+    cloned
 }
