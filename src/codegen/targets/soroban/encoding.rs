@@ -1967,7 +1967,10 @@ fn extract_tag(arg: Expression) -> Expression {
     }
 }
 
-fn struct_field_key(
+/// Build a Soroban `Symbol` `Val` from a string (an event name, struct field
+/// key, …) via `symbol_new_from_linear_memory`. The name must be a valid symbol
+/// (`[a-zA-Z0-9_]`, ≤ 32 chars), which Solidity identifiers satisfy.
+pub(crate) fn soroban_symbol(
     name: &str,
     loc: pt::Loc,
     cfg: &mut ControlFlowGraph,
@@ -2019,7 +2022,7 @@ fn encode_struct_map(
             .as_ref()
             .map(|id| id.name.clone())
             .unwrap_or_else(|| index.to_string());
-        let key = struct_field_key(&name, loc, cfg, vartab, ns);
+        let key = soroban_symbol(&name, loc, cfg, vartab, ns);
 
         let member = Expression::StructMember {
             loc,
@@ -2047,6 +2050,46 @@ fn encode_struct_map(
                 },
                 args: vec![map_expr.clone(), key, value],
             },
+        );
+    }
+
+    map_expr
+}
+
+/// Pack non-indexed event fields into one `data` `Val`, mirroring the
+/// soroban-sdk default `data_format = "map"` (`derive_event.rs`): a `MapObject`
+/// keyed by field-name `Symbol`, each value an already-encoded `Val`. The host's
+/// `map_put` keeps the map sorted by key, matching the SDK's
+/// `map_new_from_slices` contract. An empty field list still yields an (empty)
+/// `MapObject`, matching the SDK — which always emits a map under
+/// `data_format = "map"` — and the `ScSpecEventV0` spec.
+pub(crate) fn soroban_encode_event_data(
+    fields: Vec<(String, Expression)>,
+    loc: pt::Loc,
+    cfg: &mut ControlFlowGraph,
+    vartab: &mut Vartable,
+    ns: &Namespace,
+) -> Expression {
+    let map_var = vartab.temp_name("event_data_map", &Type::Uint(64));
+    cfg.add(
+        vartab,
+        host_call(vec![map_var], HostFunctions::MapNew, vec![]),
+    );
+    let map_expr = Expression::Variable {
+        loc,
+        ty: Type::Uint(64),
+        var_no: map_var,
+    };
+
+    for (name, value) in fields {
+        let key = soroban_symbol(&name, loc, cfg, vartab, ns);
+        cfg.add(
+            vartab,
+            host_call(
+                vec![map_var],
+                HostFunctions::MapPut,
+                vec![map_expr.clone(), key, value],
+            ),
         );
     }
 
@@ -2373,7 +2416,7 @@ fn decode_struct_map(
             .as_ref()
             .map(|id| id.name.clone())
             .unwrap_or_else(|| index.to_string());
-        let key = struct_field_key(&name, loc, cfg, vartab, ns);
+        let key = soroban_symbol(&name, loc, cfg, vartab, ns);
 
         let val_var = vartab.temp_name("map_val", &Type::Uint(64));
         cfg.add(
@@ -2431,7 +2474,7 @@ fn decode_context(
         }
     };
     let map_get = |cfg: &mut ControlFlowGraph, vartab: &mut Vartable, map: &Expression, key| {
-        let key = struct_field_key(key, loc, cfg, vartab, ns);
+        let key = soroban_symbol(key, loc, cfg, vartab, ns);
         call(cfg, vartab, HostFunctions::MapGet, vec![map.clone(), key])
     };
 
@@ -2538,7 +2581,7 @@ fn decode_context(
     );
     let value = soroban_decode_arg(hash, cfg, vartab, ns, Some(Type::Bytes(32)));
     set(cfg, vartab, wasm_hash, value);
-    let key = struct_field_key("constructor_args", loc, cfg, vartab, ns);
+    let key = soroban_symbol("constructor_args", loc, cfg, vartab, ns);
     let has_ctor = call(
         cfg,
         vartab,
