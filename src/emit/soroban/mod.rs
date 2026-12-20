@@ -16,8 +16,9 @@ use inkwell::{
 };
 use soroban_sdk::xdr::{
     Limited, Limits, ScEnvMetaEntry, ScEnvMetaEntryInterfaceVersion, ScSpecEntry,
+    ScSpecEventDataFormat, ScSpecEventParamLocationV0, ScSpecEventParamV0, ScSpecEventV0,
     ScSpecFunctionInputV0, ScSpecFunctionV0, ScSpecTypeDef, ScSpecTypeTuple, ScSpecTypeUdt,
-    ScSpecTypeVec, ScSpecUdtStructFieldV0, ScSpecUdtStructV0, StringM, WriteXdr,
+    ScSpecTypeVec, ScSpecUdtStructFieldV0, ScSpecUdtStructV0, ScSymbol, StringM, WriteXdr,
 };
 
 const SOROBAN_ENV_INTERFACE_VERSION: ScEnvMetaEntryInterfaceVersion =
@@ -344,6 +345,7 @@ impl SorobanTarget {
         Self::declare_externals(&mut bin);
         Self::emit_functions_with_spec(contract, &mut bin, context, contract_no, &mut export_list);
         Self::emit_struct_spec_entries(context, contract, &mut bin);
+        Self::emit_event_spec_entries(context, &mut bin);
         bin.internalize(export_list.as_slice());
 
         //Self::emit_initializer(&mut binary, ns, contract.constructors(ns).first());
@@ -496,6 +498,16 @@ impl SorobanTarget {
             }
         }
 
+        // A struct used only in an event (never in a function signature) still
+        // needs a UdtStructV0 entry, otherwise the event spec's `Udt(name)`
+        // reference dangles. Scan every event field too (mirrors the ALL-events
+        // emission in emit_event_spec_entries).
+        for event in ns.events.iter() {
+            for f in event.fields.iter() {
+                Self::collect_struct_deps(&f.ty, ns, &mut structs);
+            }
+        }
+
         for struct_no in structs {
             let decl = &ns.structs[struct_no];
 
@@ -536,6 +548,71 @@ impl SorobanTarget {
             })
             .write_xdr(&mut spec)
             .unwrap_or_else(|_| panic!("writing struct spec entry for {:?}", decl.id.name));
+            Self::add_custom_section(context, &bin.module, "contractspecv0", spec.inner);
+        }
+    }
+
+    fn emit_event_spec_entries<'a>(context: &'a Context, bin: &mut Binary<'a>) {
+        let ns = bin.ns;
+
+        // TODO: we emmit all event without any filteration
+        for event in ns.events.iter() {
+            let name_str: StringM<32> = event.id.name.as_str().try_into().unwrap_or_else(|_| {
+                panic!(
+                    "event name {:?} exceeds the 32-char spec limit",
+                    event.id.name
+                )
+            });
+            let name = ScSymbol(name_str);
+
+            // Anonymous events carry no name topic (matching the emitter), so the
+            // prefix is empty; otherwise topic[0] is the event-name Symbol.
+            let prefix_topics: Vec<ScSymbol> = if event.anonymous {
+                Vec::new()
+            } else {
+                vec![name.clone()]
+            };
+
+            let params = event
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let fname =
+                        f.id.as_ref()
+                            .map(|id| id.name.clone())
+                            .unwrap_or_else(|| i.to_string());
+                    let location = if f.indexed {
+                        ScSpecEventParamLocationV0::TopicList
+                    } else {
+                        ScSpecEventParamLocationV0::Data
+                    };
+                    ScSpecEventParamV0 {
+                        doc: StringM::default(),
+                        name: fname.as_str().try_into().unwrap_or_else(|_| {
+                            panic!("event field name {fname:?} exceeds the 30-char spec limit")
+                        }),
+                        type_: Self::type_to_spec(&f.ty, ns),
+                        location,
+                    }
+                })
+                .collect::<Vec<_>>();
+
+            let mut spec = Limited::new(Vec::new(), Limits::none());
+            ScSpecEntry::EventV0(ScSpecEventV0 {
+                doc: StringM::default(),
+                lib: StringM::default(),
+                name,
+                prefix_topics: prefix_topics
+                    .try_into()
+                    .expect("event prefix topics exceed spec limit"),
+                params: params
+                    .try_into()
+                    .expect("event param count exceeds spec limit"),
+                data_format: ScSpecEventDataFormat::Map,
+            })
+            .write_xdr(&mut spec)
+            .unwrap_or_else(|_| panic!("writing event spec entry for {:?}", event.id.name));
             Self::add_custom_section(context, &bin.module, "contractspecv0", spec.inner);
         }
     }

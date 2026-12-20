@@ -2079,7 +2079,10 @@ pub(crate) fn soroban_encode_event_data(
     }
 
     let map_var = vartab.temp_name("event_data_map", &Type::Uint(64));
-    cfg.add(vartab, host_call(vec![map_var], HostFunctions::MapNew, vec![]));
+    cfg.add(
+        vartab,
+        host_call(vec![map_var], HostFunctions::MapNew, vec![]),
+    );
     let map_expr = Expression::Variable {
         loc,
         ty: Type::Uint(64),
