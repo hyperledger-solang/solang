@@ -31,3 +31,30 @@ fn user_defined_value_types_cross_the_boundary() {
     let res = runtime.invoke_contract(addr, "load", vec![]);
     assert_eq!(i128::from_val(env, &res), 5);
 }
+
+#[test]
+fn mapping_with_user_defined_value_type_defaults_to_zero() {
+    let runtime = build_solidity(
+        r#"type Balance is uint64;
+        contract C {
+            mapping(uint64 => Balance) balances;
+            function get(uint64 k) public view returns (uint64) {
+                return Balance.unwrap(balances[k]);
+            }
+            function set(uint64 k, uint64 v) public {
+                balances[k] = Balance.wrap(v);
+            }
+        }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+
+    // A key that was never set reads back as the zero default.
+    let res = runtime.invoke_contract(addr, "get", vec![7_u64.into_val(env)]);
+    assert_eq!(u64::from_val(env, &res), 0);
+
+    runtime.invoke_contract(addr, "set", vec![7_u64.into_val(env), 42_u64.into_val(env)]);
+    let res = runtime.invoke_contract(addr, "get", vec![7_u64.into_val(env)]);
+    assert_eq!(u64::from_val(env, &res), 42);
+}
