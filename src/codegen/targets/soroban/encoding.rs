@@ -2176,7 +2176,24 @@ fn encode_vector(
     storage: bool,
 ) -> Expression {
     let loc = item.loc();
-    let item_ty = item.ty();
+    let (item, item_ty) = match item.ty() {
+        Type::Ref(inner) => {
+            if inner.is_fixed_reference_type(ns) {
+                (item, *inner)
+            } else {
+                let inner_ty = *inner;
+                (
+                    Expression::Load {
+                        loc,
+                        ty: inner_ty.clone(),
+                        expr: Box::new(item),
+                    },
+                    inner_ty,
+                )
+            }
+        }
+        other => (item, other),
+    };
     let elem_ty = item_ty.array_elem();
 
     let arr_no = vartab.temp_name("vec_src", &item_ty);
