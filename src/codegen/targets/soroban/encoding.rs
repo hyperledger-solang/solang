@@ -2060,8 +2060,9 @@ fn encode_struct_map(
 /// soroban-sdk default `data_format = "map"` (`derive_event.rs`): a `MapObject`
 /// keyed by field-name `Symbol`, each value an already-encoded `Val`. The host's
 /// `map_put` keeps the map sorted by key, matching the SDK's
-/// `map_new_from_slices` contract. An empty field list yields `Val::VOID` (the
-/// SDK idiom for "no data"), never a numeric sentinel.
+/// `map_new_from_slices` contract. An empty field list still yields an (empty)
+/// `MapObject`, matching the SDK — which always emits a map under
+/// `data_format = "map"` — and the `ScSpecEventV0` spec.
 pub(crate) fn soroban_encode_event_data(
     fields: Vec<(String, Expression)>,
     loc: pt::Loc,
@@ -2069,15 +2070,6 @@ pub(crate) fn soroban_encode_event_data(
     vartab: &mut Vartable,
     ns: &Namespace,
 ) -> Expression {
-    if fields.is_empty() {
-        // Val::VOID: tag 2 in the low 8 bits, empty body.
-        return Expression::NumberLiteral {
-            loc,
-            ty: Type::Uint(64),
-            value: BigInt::from(tags::VOID),
-        };
-    }
-
     let map_var = vartab.temp_name("event_data_map", &Type::Uint(64));
     cfg.add(
         vartab,

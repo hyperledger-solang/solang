@@ -19,7 +19,7 @@ use solang_parser::pt;
 /// Solidity field then follows as a topic Val. All non-indexed fields are packed
 /// into the data Val as a `MapObject` keyed by field-name `Symbol` (the
 /// soroban-sdk default `data_format = "map"`); an event with no non-indexed
-/// fields emits `Val::VOID`.
+/// fields emits an empty `MapObject`, matching the SDK.
 pub(crate) struct SorobanEventEmitter<'a> {
     pub(crate) args: &'a [ast::Expression],
     pub(crate) ns: &'a Namespace,
@@ -85,7 +85,7 @@ impl EventEmitter for SorobanEventEmitter<'_> {
         }
 
         // Soroban's contract_event takes a single Val for data. Pack every
-        // non-indexed field into one MapObject keyed by field name (empty → VOID).
+        // non-indexed field into one MapObject keyed by field name (empty → empty map).
         let data = soroban_encode_event_data(data_fields, pt::Loc::Codegen, cfg, vartab, self.ns);
 
         cfg.add(

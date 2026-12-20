@@ -344,8 +344,8 @@ impl SorobanTarget {
         let mut export_list = Vec::new();
         Self::declare_externals(&mut bin);
         Self::emit_functions_with_spec(contract, &mut bin, context, contract_no, &mut export_list);
-        Self::emit_struct_spec_entries(context, contract, &mut bin);
-        Self::emit_event_spec_entries(context, &mut bin);
+        Self::emit_struct_spec_entries(context, contract, &mut bin, contract_no);
+        Self::emit_event_spec_entries(context, &mut bin, contract_no);
         bin.internalize(export_list.as_slice());
 
         //Self::emit_initializer(&mut binary, ns, contract.constructors(ns).first());
@@ -483,6 +483,7 @@ impl SorobanTarget {
         context: &'a Context,
         contract: &'a ast::Contract,
         bin: &mut Binary<'a>,
+        contract_no: usize,
     ) {
         let ns = bin.ns;
         let mut structs: Vec<usize> = Vec::new();
@@ -500,10 +501,10 @@ impl SorobanTarget {
 
         // A struct used only in an event (never in a function signature) still
         // needs a UdtStructV0 entry, otherwise the event spec's `Udt(name)`
-        // reference dangles. Scan every event field too (mirrors the ALL-events
-        // emission in emit_event_spec_entries).
-        for event in ns.events.iter() {
-            for f in event.fields.iter() {
+        // reference dangles. Scan this contract's event fields too (mirrors the
+        // per-contract emission in emit_event_spec_entries).
+        for &event_no in ns.contracts[contract_no].emits_events.iter() {
+            for f in ns.events[event_no].fields.iter() {
                 Self::collect_struct_deps(&f.ty, ns, &mut structs);
             }
         }
@@ -552,17 +553,20 @@ impl SorobanTarget {
         }
     }
 
-    fn emit_event_spec_entries<'a>(context: &'a Context, bin: &mut Binary<'a>) {
+    fn emit_event_spec_entries<'a>(context: &'a Context, bin: &mut Binary<'a>, contract_no: usize) {
         let ns = bin.ns;
 
-        // TODO: we emmit all event without any filteration
-        for event in ns.events.iter() {
-            let name_str: StringM<32> = event.id.name.as_str().try_into().unwrap_or_else(|_| {
-                panic!(
-                    "event name {:?} exceeds the 32-char spec limit",
-                    event.id.name
-                )
-            });
+        // Only emit the events this contract may actually emit. `emits_events`
+        // is already deduplicated, so overloaded events each get one entry and
+        // events belonging to other contracts in the file are excluded.
+        for &event_no in ns.contracts[contract_no].emits_events.iter() {
+            let event = &ns.events[event_no];
+            let name_str: StringM<32> = event
+                .id
+                .name
+                .as_str()
+                .try_into()
+                .expect("event name length validated in codegen");
             let name = ScSymbol(name_str);
 
             // Anonymous events carry no name topic (matching the emitter), so the
@@ -589,9 +593,10 @@ impl SorobanTarget {
                     };
                     ScSpecEventParamV0 {
                         doc: StringM::default(),
-                        name: fname.as_str().try_into().unwrap_or_else(|_| {
-                            panic!("event field name {fname:?} exceeds the 30-char spec limit")
-                        }),
+                        name: fname
+                            .as_str()
+                            .try_into()
+                            .expect("event field name length validated in codegen"),
                         type_: Self::type_to_spec(&f.ty, ns),
                         location,
                     }

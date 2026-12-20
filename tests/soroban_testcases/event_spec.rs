@@ -40,6 +40,16 @@ fn has_struct(entries: &[ScSpecEntry], name: &str) -> bool {
     })
 }
 
+fn event_names(entries: &[ScSpecEntry]) -> std::vec::Vec<String> {
+    entries
+        .iter()
+        .filter_map(|e| match e {
+            ScSpecEntry::EventV0(ev) => Some(ev.name.to_utf8_string_lossy()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn event_spec_topics_and_data() {
     let (wasm, _) = build_wasm(
@@ -133,4 +143,35 @@ fn event_spec_struct_only_in_event_is_defined() {
         has_struct(&entries, "S"),
         "struct S used only in an event must still be in the spec"
     );
+}
+
+#[test]
+fn event_spec_scoped_to_contract() {
+    let (wasm, _) = build_wasm(
+        r#"contract A {
+            event AlphaEvent(uint64 value);
+            function f() public { emit AlphaEvent(1); }
+        }
+        contract B {
+            event BetaEvent(uint64 value);
+            function g() public { emit BetaEvent(2); }
+        }"#,
+    );
+
+    let entries = spec_entries(&wasm);
+    assert_eq!(event_names(&entries), vec!["AlphaEvent".to_string()]);
+}
+
+#[test]
+fn event_spec_overloaded_event_emitted_once() {
+    let (wasm, _) = build_wasm(
+        r#"contract C {
+            event Ping(uint64 value);
+            function f() public { emit Ping(1); }
+            function g() public { emit Ping(2); }
+        }"#,
+    );
+
+    let entries = spec_entries(&wasm);
+    assert_eq!(event_names(&entries), vec!["Ping".to_string()]);
 }

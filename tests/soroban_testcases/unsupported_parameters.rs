@@ -93,3 +93,50 @@ fn event_parameters_are_not_validated() {
         "event field validation was removed; no event-parameter rejection expected"
     );
 }
+
+#[test]
+fn event_name_over_32_chars_is_rejected() {
+    // The event name is 33 characters.
+    let ns = compile_soroban(
+        r#"contract test {
+    event EventNameThatIsExactly33CharsLong(uint64 value);
+    function go() public { emit EventNameThatIsExactly33CharsLong(1); }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+
+    assert!(
+        errors.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("Soroban event name 'EventNameThatIsExactly33CharsLong' is 33 bytes")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn event_field_name_over_30_chars_is_rejected() {
+    let ns = compile_soroban(
+        r#"contract test {
+    event E(uint64 fieldNameExceedingThirtyChars01);
+    function go() public { emit E(1); }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+
+    assert!(
+        errors.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("Soroban event field name 'fieldNameExceedingThirtyChars01' is 31 bytes")),
+        "{errors:?}"
+    );
+}

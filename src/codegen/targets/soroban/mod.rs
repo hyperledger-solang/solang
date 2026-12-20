@@ -38,6 +38,7 @@ pub(crate) struct SorobanTarget;
 impl TargetCodegen for SorobanTarget {
     fn validate_contract(&self, contract_no: usize, ns: &mut Namespace) {
         validate_accessor_abi_types(contract_no, ns);
+        validate_events(ns);
         // TODO: Soroban event-field validation is intentionally not performed yet.
         // The previous gate enforced EVM-derived rules (reject indexed structs, the
         // EVM topic-count limits) that do not match Soroban. The real restrictions
@@ -1754,6 +1755,53 @@ pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace
                 ),
             ));
         }
+    }
+}
+
+/// The event spec (`ScSpecEventV0`) stores the event name as a `Symbol`
+/// (`StringM<32>`) and each field name as a `StringM<30>`. Names that overflow
+/// those limits would panic the XDR encoder in `emit_event_spec_entries`, so
+/// reject them here with a normal compiler error instead.
+pub(super) fn validate_events(ns: &mut Namespace) {
+    // The Symbol limit for an event name.
+    const EVENT_NAME_MAX: usize = 32;
+    // The `StringM<30>` limit for an event field name.
+    const EVENT_FIELD_NAME_MAX: usize = 30;
+
+    let mut diagnostics = Vec::new();
+
+    for event in &ns.events {
+        if event.id.name.len() > EVENT_NAME_MAX {
+            diagnostics.push(Diagnostic::error(
+                event.id.loc,
+                format!(
+                    "Soroban event name '{}' is {} bytes, which exceeds the {}-byte limit",
+                    event.id.name,
+                    event.id.name.len(),
+                    EVENT_NAME_MAX
+                ),
+            ));
+        }
+
+        for field in &event.fields {
+            if let Some(id) = &field.id {
+                if id.name.len() > EVENT_FIELD_NAME_MAX {
+                    diagnostics.push(Diagnostic::error(
+                        id.loc,
+                        format!(
+                            "Soroban event field name '{}' is {} bytes, which exceeds the {}-byte limit",
+                            id.name,
+                            id.name.len(),
+                            EVENT_FIELD_NAME_MAX
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    for diagnostic in diagnostics {
+        ns.diagnostics.push(diagnostic);
     }
 }
 

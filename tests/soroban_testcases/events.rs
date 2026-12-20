@@ -216,13 +216,14 @@ fn emit_event_no_data() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    // topic[0] = event-name Symbol "Ping"; no indexed fields, data is VOID.
+    // topic[0] = event-name Symbol "Ping"; no indexed fields. With no non-indexed
+    // fields, the data is an empty Map (uniform data_format = "map"), not VOID.
     assert_eq!(topics.len(), 1);
     assert_eq!(
         Symbol::from_val(&src.env, &topics.get(0).unwrap()),
         Symbol::new(&src.env, "Ping")
     );
-    assert!(Val::VOID.to_val().shallow_eq(&data));
+    assert_eq!(Map::<Symbol, Val>::from_val(&src.env, &data).len(), 0);
 
     src.invoke_contract(addr, "g", vec![7_u64.into_val(&src.env)]);
     let events = src.env.events().all();
@@ -235,7 +236,8 @@ fn emit_event_no_data() {
     );
     let expected_topic: Val = 7_u64.into_val(&src.env);
     assert!(expected_topic.shallow_eq(&topics.get(1).unwrap()));
-    assert!(Val::VOID.to_val().shallow_eq(&data));
+    // The lone field is indexed, so there are no non-indexed fields: empty Map.
+    assert_eq!(Map::<Symbol, Val>::from_val(&src.env, &data).len(), 0);
 }
 
 #[test]
@@ -459,7 +461,7 @@ fn emit_event_wide_int_data() {
 }
 
 #[test]
-fn emit_event_only_topics_data_is_void() {
+fn emit_event_only_topics_data_is_empty_map() {
     let src = build_solidity(
         r#"contract OnlyTopics {
             event Signal(uint64 indexed a, uint64 indexed b);
@@ -479,5 +481,6 @@ fn emit_event_only_topics_data_is_void() {
         Symbol::from_val(&src.env, &topics.get(0).unwrap()),
         Symbol::new(&src.env, "Signal")
     );
-    assert!(Val::VOID.to_val().shallow_eq(&data));
+    // All fields are indexed, so the data is an empty Map, not VOID.
+    assert_eq!(Map::<Symbol, Val>::from_val(&src.env, &data).len(), 0);
 }
