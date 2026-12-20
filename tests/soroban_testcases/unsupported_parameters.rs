@@ -69,8 +69,15 @@ fn struct_public_accessor_is_rejected() {
         == "type 'struct test.Pair' is not supported as a Soroban public variable accessor return value"));
 }
 
+// Soroban event-field validation was removed (see the TODO in
+// src/codegen/targets/soroban/mod.rs `validate_contract`): the old gate enforced
+// EVM-derived rules (e.g. reject indexed structs) that don't match Soroban, and the
+// real restrictions are still being researched. Until that's resolved, event fields
+// — including an indexed struct — are no longer rejected at compile time.
+// TODO: re-add event validation once the correct Soroban topic/data rules are
+// settled (events-spec.md §4 P5/P7/P8).
 #[test]
-fn unsupported_event_parameters_are_rejected() {
+fn event_parameters_are_not_validated() {
     let ns = compile_soroban(
         r#"contract test {
     event Struct(Item indexed data);
@@ -79,13 +86,10 @@ fn unsupported_event_parameters_are_rejected() {
 }"#,
     );
 
-    let errors = ns
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.level == Level::Error)
-        .collect::<Vec<_>>();
-
-    assert_eq!(errors.len(), 1);
-    assert!(errors.iter().any(|diagnostic| diagnostic.message
-        == "type 'struct test.Item' is not supported as a Soroban event parameter"));
+    assert!(
+        !ns.diagnostics
+            .iter()
+            .any(|d| d.level == Level::Error && d.message.contains("Soroban event parameter")),
+        "event field validation was removed; no event-parameter rejection expected"
+    );
 }

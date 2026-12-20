@@ -38,10 +38,16 @@ pub(crate) struct SorobanTarget;
 impl TargetCodegen for SorobanTarget {
     fn validate_contract(&self, contract_no: usize, ns: &mut Namespace) {
         validate_accessor_abi_types(contract_no, ns);
-        if ns.diagnostics.any_errors() {
-            return;
-        }
-        validate_event_abi_types(contract_no, ns);
+        // TODO: Soroban event-field validation is intentionally not performed yet.
+        // The previous gate enforced EVM-derived rules (reject indexed structs, the
+        // EVM topic-count limits) that do not match Soroban. The real restrictions
+        // are still being researched — the official `#[contractevent]` guide
+        // (https://developers.stellar.org/docs/build/guides/events/publish) presents
+        // topics as "any value or type" and the host's `contract_event` performs no
+        // topic-type validation, yet the low-level `publish` rustdoc forbids
+        // Vec/Map/contracttype/Bytes>32 topics. Until that discrepancy is resolved
+        // (see events-spec.md §4 P5/P7/P8), emit no event diagnostics rather than
+        // enforce the wrong platform's rules.
     }
 
     fn validate_cfgs(&self, all_cfg: &[ControlFlowGraph], ns: &mut Namespace) {
@@ -1751,21 +1757,6 @@ pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace
     }
 }
 
-pub(super) fn validate_event_abi_types(contract_no: usize, ns: &mut Namespace) {
-    for event_no in ns.contracts[contract_no].emits_events.clone() {
-        for field in &ns.events[event_no].fields {
-            if let Some(unsupported_type) = unsupported_event_type(&field.ty, field.indexed, ns) {
-                ns.diagnostics.push(Diagnostic::error(
-                    field.ty_loc.unwrap_or(field.loc),
-                    format!(
-                        "type '{unsupported_type}' is not supported as a Soroban event parameter"
-                    ),
-                ));
-            }
-        }
-    }
-}
-
 pub(super) fn validate_abi_types(all_cfg: &[ControlFlowGraph], ns: &mut Namespace) {
     for cfg in all_cfg {
         if !cfg.public {
@@ -1856,14 +1847,6 @@ fn unsupported_accessor_type(ty: &Type, ns: &Namespace) -> Option<String> {
                     .and_then(|field| unsupported_accessor_type(&field.ty, ns))
             }
         }
-        _ => None,
-    }
-}
-
-fn unsupported_event_type(ty: &Type, indexed: bool, ns: &Namespace) -> Option<String> {
-    match ty {
-        Type::Struct(_) if indexed => Some(ty.to_string(ns)),
-        Type::Struct(_) => soroban_struct_field_unsupported(ty, ns).map(|_| ty.to_string(ns)),
         _ => None,
     }
 }

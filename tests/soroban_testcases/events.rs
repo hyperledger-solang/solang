@@ -340,3 +340,27 @@ fn emit_event_anonymous() {
     let expected_topic: Val = 7_u64.into_val(&src.env);
     assert!(expected_topic.shallow_eq(&topics.get(0).unwrap()));
 }
+
+#[test]
+fn emit_event_anonymous_no_topics() {
+    let src = build_solidity(
+        r#"contract Anon {
+            event A(uint64 value) anonymous;
+            function f(uint64 v) public { emit A(v); }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    src.invoke_contract(addr, "f", vec![5_u64.into_val(&src.env)]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 0);
+    let map = Map::<Symbol, Val>::from_val(&src.env, &data);
+    assert_eq!(
+        u64::from_val(&src.env, &map.get(Symbol::new(&src.env, "value")).unwrap()),
+        5
+    );
+}
