@@ -15,6 +15,7 @@ mod block_number;
 mod bls12_381_hash_to_g2;
 mod bytes_fail;
 mod bytes_pass;
+mod checked_narrow_sdiv;
 mod composite_arrays;
 mod composite_bytes;
 mod constructor;

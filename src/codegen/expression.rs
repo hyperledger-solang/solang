@@ -170,17 +170,111 @@ pub fn expression(
         ast::Expression::Divide {
             loc,
             ty,
+            unchecked,
             left,
             right,
         } => {
             let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
             let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
             if ty.is_signed_int(ns) {
-                Expression::SignedDivide {
-                    loc: *loc,
-                    ty: ty.clone(),
-                    left: Box::new(l),
-                    right: Box::new(r),
+                if !*unchecked && ns.target == Target::Soroban {
+                    let l_no = vartab.temp_anonymous(ty);
+                    let r_no = vartab.temp_anonymous(ty);
+                    cfg.add(
+                        vartab,
+                        Instr::Set {
+                            loc: *loc,
+                            res: l_no,
+                            expr: l,
+                        },
+                    );
+                    cfg.add(
+                        vartab,
+                        Instr::Set {
+                            loc: *loc,
+                            res: r_no,
+                            expr: r,
+                        },
+                    );
+                    let l_var = Expression::Variable {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        var_no: l_no,
+                    };
+                    let r_var = Expression::Variable {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        var_no: r_no,
+                    };
+
+                    let bits = ty.bits(ns) as usize;
+                    let min_val = -(BigInt::one() << (bits - 1));
+
+                    let check_min = cfg.new_basic_block("sdiv_check_min".to_string());
+                    let overflow_block = cfg.new_basic_block("sdiv_overflow".to_string());
+                    let ok_block = cfg.new_basic_block("sdiv_ok".to_string());
+
+                    cfg.add(
+                        vartab,
+                        Instr::BranchCond {
+                            cond: Expression::Equal {
+                                loc: *loc,
+                                left: Box::new(r_var.clone()),
+                                right: Box::new(Expression::NumberLiteral {
+                                    loc: *loc,
+                                    ty: ty.clone(),
+                                    value: BigInt::from(-1),
+                                }),
+                            },
+                            true_block: check_min,
+                            false_block: ok_block,
+                        },
+                    );
+
+                    cfg.set_basic_block(check_min);
+                    cfg.add(
+                        vartab,
+                        Instr::BranchCond {
+                            cond: Expression::Equal {
+                                loc: *loc,
+                                left: Box::new(l_var.clone()),
+                                right: Box::new(Expression::NumberLiteral {
+                                    loc: *loc,
+                                    ty: ty.clone(),
+                                    value: min_val,
+                                }),
+                            },
+                            true_block: overflow_block,
+                            false_block: ok_block,
+                        },
+                    );
+
+                    cfg.set_basic_block(overflow_block);
+                    log_runtime_error(
+                        opt.log_runtime_errors,
+                        "math overflow",
+                        *loc,
+                        cfg,
+                        vartab,
+                        ns,
+                    );
+                    let error = SolidityError::Panic(PanicCode::MathOverflow);
+                    assert_failure(loc, error, ns, cfg, vartab);
+
+                    cfg.set_basic_block(ok_block);
+                    Expression::SignedDivide {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        left: Box::new(l_var),
+                        right: Box::new(r_var),
+                    }
+                } else {
+                    Expression::SignedDivide {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        left: Box::new(l),
+                        right: Box::new(r),
+                    }
                 }
             } else {
                 Expression::UnsignedDivide {
