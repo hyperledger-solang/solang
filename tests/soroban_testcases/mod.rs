@@ -26,6 +26,7 @@ mod dynarray_elemops_bytes_string;
 mod dynarray_elemops_int;
 mod dynarray_elemops_struct;
 mod ed25519_verify;
+mod event_spec;
 mod events;
 mod example_account;
 mod example_atomic_multiswap;
