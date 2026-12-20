@@ -11,6 +11,7 @@ use crate::codegen::Options;
 use crate::codegen::{Expression, HostFunctions};
 use crate::sema::ast;
 use crate::sema::ast::{Function, Namespace, Type};
+use num_bigint::BigInt;
 use solang_parser::helpers::CodeLocation;
 use solang_parser::pt;
 
@@ -35,8 +36,17 @@ pub(crate) fn soroban_bytes_push(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> Expression {
-    let value = expression(&args[1], cfg, contract_no, func, ns, vartab, opt, target);
-    let byte_val = encode_byte(value, cfg, vartab, ns);
+    let (byte_val, ret_val) = if args.len() > 1 {
+        let value = expression(&args[1], cfg, contract_no, func, ns, vartab, opt, target);
+        (encode_byte(value, cfg, vartab, ns), None)
+    } else {
+        let zero = Expression::NumberLiteral {
+            loc: *loc,
+            ty: Type::Bytes(1),
+            value: BigInt::from(0),
+        };
+        (encode_byte(zero.clone(), cfg, vartab, ns), Some(zero))
+    };
 
     let (dest, path, storage_type) =
         lower_storage_path(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
@@ -51,7 +61,7 @@ pub(crate) fn soroban_bytes_push(
         vartab,
     );
     path_store(&path, new_handle, &storage_type, cfg, vartab, ns);
-    dest
+    ret_val.unwrap_or(dest)
 }
 
 pub(crate) fn soroban_bytes_pop(
