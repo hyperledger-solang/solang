@@ -64,13 +64,7 @@ fn event_spec_topics_and_data() {
     let p: Vec<_> = ev
         .params
         .iter()
-        .map(|p| {
-            (
-                p.name.to_utf8_string_lossy(),
-                p.location.clone(),
-                p.type_.clone(),
-            )
-        })
+        .map(|p| (p.name.to_utf8_string_lossy(), p.location, p.type_.clone()))
         .collect();
     assert_eq!(
         p,

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::build_solidity;
 use soroban_sdk::testutils::Events as _;
-use soroban_sdk::{FromVal, IntoVal, Map, Symbol, Val};
+use soroban_sdk::{
+    Bytes, FromVal, IntoVal, Map, String as SString, Symbol, Val, Vec as SVec, U256,
+};
 
 #[test]
 fn emit_event_no_topics() {
@@ -363,4 +365,119 @@ fn emit_event_anonymous_no_topics() {
         u64::from_val(&src.env, &map.get(Symbol::new(&src.env, "value")).unwrap()),
         5
     );
+}
+
+#[test]
+fn emit_event_string_bytes_data() {
+    let src = build_solidity(
+        r#"contract StrBytes {
+            event E(string s, bytes b);
+            function f() public { emit E("hello", hex"010203"); }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    src.invoke_contract(addr, "f", vec![]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 1);
+
+    let map = Map::<Symbol, Val>::from_val(&src.env, &data);
+    assert_eq!(map.len(), 2);
+    let s = SString::from_val(&src.env, &map.get(Symbol::new(&src.env, "s")).unwrap());
+    assert_eq!(s.to_string(), "hello");
+    let b = Bytes::from_val(&src.env, &map.get(Symbol::new(&src.env, "b")).unwrap());
+    assert_eq!(b, Bytes::from_slice(&src.env, &[1, 2, 3]));
+}
+
+#[test]
+fn emit_event_array_data() {
+    let src = build_solidity(
+        r#"contract ArrData {
+            event E(uint64[] xs, uint64 n);
+            function f(uint64[] memory xs) public { emit E(xs, 2); }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    let xs: SVec<u64> = SVec::from_array(&src.env, [10u64, 20, 30]);
+    src.invoke_contract(addr, "f", vec![xs.into_val(&src.env)]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 1);
+
+    let map = Map::<Symbol, Val>::from_val(&src.env, &data);
+    assert_eq!(map.len(), 2);
+    let got = SVec::<u64>::from_val(&src.env, &map.get(Symbol::new(&src.env, "xs")).unwrap());
+    assert_eq!(got, SVec::from_array(&src.env, [10u64, 20, 30]));
+    assert_eq!(
+        u64::from_val(&src.env, &map.get(Symbol::new(&src.env, "n")).unwrap()),
+        2
+    );
+}
+
+#[test]
+fn emit_event_wide_int_data() {
+    let src = build_solidity(
+        r#"contract Wide {
+            event E(uint128 a, uint256 b, bool flag);
+            function f() public {
+                emit E(340282366920938463463374607431768211455, 123456789, true);
+            }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    src.invoke_contract(addr, "f", vec![]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 1);
+
+    let map = Map::<Symbol, Val>::from_val(&src.env, &data);
+    assert_eq!(map.len(), 3);
+    assert_eq!(
+        u128::from_val(&src.env, &map.get(Symbol::new(&src.env, "a")).unwrap()),
+        u128::MAX
+    );
+    assert_eq!(
+        U256::from_val(&src.env, &map.get(Symbol::new(&src.env, "b")).unwrap()),
+        U256::from_u32(&src.env, 123456789)
+    );
+    assert!(bool::from_val(
+        &src.env,
+        &map.get(Symbol::new(&src.env, "flag")).unwrap()
+    ));
+}
+
+#[test]
+fn emit_event_only_topics_data_is_void() {
+    let src = build_solidity(
+        r#"contract OnlyTopics {
+            event Signal(uint64 indexed a, uint64 indexed b);
+            function f() public { emit Signal(1, 2); }
+        }"#,
+        |_| {},
+    );
+
+    let addr = src.contracts.last().unwrap();
+    src.invoke_contract(addr, "f", vec![]);
+
+    let events = src.env.events().all();
+    assert_eq!(events.len(), 1);
+    let (_, topics, data) = events.get(0).unwrap();
+    assert_eq!(topics.len(), 3);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "Signal")
+    );
+    assert!(Val::VOID.to_val().shallow_eq(&data));
 }
