@@ -1,41 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use solang::codegen::Options;
-use solang::file_resolver::FileResolver;
-use solang::sema::ast::Namespace;
-use solang::{compile, Target};
+use crate::compile_soroban;
 use solang_parser::diagnostics::Level;
-use std::ffi::OsStr;
-
-fn compile_target(src: &str, target: Target) -> Namespace {
-    let tmp_file = OsStr::new("test.sol");
-    let mut cache = FileResolver::default();
-    cache.set_file_contents(tmp_file.to_str().unwrap(), src.to_string());
-    let opt = inkwell::OptimizationLevel::Default;
-
-    let (_, ns) = compile(
-        tmp_file,
-        &mut cache,
-        target,
-        &Options {
-            opt_level: opt.into(),
-            log_runtime_errors: true,
-            log_prints: true,
-            #[cfg(feature = "wasm_opt")]
-            wasm_opt: Some(contract_build::OptimizationPasses::Z),
-            soroban_version: None,
-            ..Default::default()
-        },
-        std::vec!["unknown".to_string()],
-        "0.0.1",
-    );
-
-    ns
-}
-
-fn compile_soroban(src: &str) -> Namespace {
-    compile_target(src, Target::Soroban)
-}
 
 #[test]
 fn arrays_and_multiple_returns_accepted() {
@@ -103,6 +69,13 @@ fn struct_public_accessor_is_rejected() {
         == "type 'struct test.Pair' is not supported as a Soroban public variable accessor return value"));
 }
 
+// Soroban event-field validation was removed (see the TODO in
+// src/codegen/targets/soroban/mod.rs `validate_contract`): the old gate enforced
+// EVM-derived rules (e.g. reject indexed structs) that don't match Soroban, and the
+// real restrictions are still being researched. Until that's resolved, event fields
+// — including an indexed struct — are no longer rejected at compile time.
+// TODO: re-add event validation once the correct Soroban topic/data rules are
+// settled (events-spec.md §4 P5/P7/P8).
 #[test]
 fn external_function_parameter_is_rejected() {
     let ns = compile_soroban("contract C { function f(function() external g) public {} }");
@@ -134,12 +107,30 @@ fn external_function_return_is_rejected() {
 }
 
 #[test]
-fn unsupported_event_parameters_are_rejected() {
+fn event_parameters_are_not_validated() {
     let ns = compile_soroban(
         r#"contract test {
-    event Struct(Item data);
+    event Struct(Item indexed data);
     struct Item { uint64 value; }
     function go() public { emit Struct(Item({ value: 1 })); }
+}"#,
+    );
+
+    assert!(
+        !ns.diagnostics
+            .iter()
+            .any(|d| d.level == Level::Error && d.message.contains("Soroban event parameter")),
+        "event field validation was removed; no event-parameter rejection expected"
+    );
+}
+
+#[test]
+fn event_name_over_32_chars_is_rejected() {
+    // The event name is 33 characters.
+    let ns = compile_soroban(
+        r#"contract test {
+    event EventNameThatIsExactly33CharsLong(uint64 value);
+    function go() public { emit EventNameThatIsExactly33CharsLong(1); }
 }"#,
     );
 
@@ -149,7 +140,33 @@ fn unsupported_event_parameters_are_rejected() {
         .filter(|diagnostic| diagnostic.level == Level::Error)
         .collect::<Vec<_>>();
 
-    assert_eq!(errors.len(), 1);
-    assert!(errors.iter().any(|diagnostic| diagnostic.message
-        == "type 'struct test.Item' is not supported as a Soroban event parameter"));
+    assert!(
+        errors.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("Soroban event name 'EventNameThatIsExactly33CharsLong' is 33 bytes")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn event_field_name_over_30_chars_is_rejected() {
+    let ns = compile_soroban(
+        r#"contract test {
+    event E(uint64 fieldNameExceedingThirtyChars01);
+    function go() public { emit E(1); }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+
+    assert!(
+        errors.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("Soroban event field name 'fieldNameExceedingThirtyChars01' is 31 bytes")),
+        "{errors:?}"
+    );
 }
