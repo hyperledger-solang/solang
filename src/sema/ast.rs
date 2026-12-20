@@ -1072,6 +1072,11 @@ pub enum Expression {
         to: Type,
         expr: Box<Expression>,
     },
+    CheckingEnumCast {
+        loc: pt::Loc,
+        to: Type,
+        expr: Box<Expression>,
+    },
     Cast {
         loc: pt::Loc,
         to: Type,
@@ -1405,6 +1410,7 @@ impl Recurse for Expression {
                 | Expression::SignExt { expr, .. }
                 | Expression::Trunc { expr, .. }
                 | Expression::CheckingTrunc { expr, .. }
+                | Expression::CheckingEnumCast { expr, .. }
                 | Expression::Cast { expr, .. }
                 | Expression::BytesCast { expr, .. }
                 | Expression::PreIncrement { expr, .. }
@@ -1575,6 +1581,7 @@ impl CodeLocation for Expression {
             | Expression::SignExt { loc, .. }
             | Expression::Trunc { loc, .. }
             | Expression::CheckingTrunc { loc, .. }
+            | Expression::CheckingEnumCast { loc, .. }
             | Expression::Cast { loc, .. }
             | Expression::BytesCast { loc, .. }
             | Expression::More { loc, .. }

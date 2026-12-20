@@ -729,6 +729,21 @@ impl Dot {
 
                 self.add_expression(expr, func, ns, node, String::from("expr"));
             }
+            Expression::CheckingEnumCast { loc, to, expr } => {
+                let node = self.add_node(
+                    Node::new(
+                        "enum_cast",
+                        vec![
+                            format!("checking enum cast {}", to.to_string(ns)),
+                            ns.loc_to_string(PathDisplay::FullPath, loc),
+                        ],
+                    ),
+                    Some(parent),
+                    Some(parent_rel),
+                );
+
+                self.add_expression(expr, func, ns, node, String::from("expr"));
+            }
             Expression::Cast { loc, to, expr } => {
                 let node = self.add_node(
                     Node::new(

@@ -54,6 +54,7 @@ impl RetrieveType for Expression {
             | Expression::SignExt { to: ty, .. }
             | Expression::Trunc { to: ty, .. }
             | Expression::CheckingTrunc { to: ty, .. }
+            | Expression::CheckingEnumCast { to: ty, .. }
             | Expression::Cast { to: ty, .. }
             | Expression::BytesCast { to: ty, .. }
             | Expression::UserDefinedOperator { ty, .. }

@@ -685,7 +685,12 @@ fn bigint_to_expression(
         }
     }
 
-    let value = match ty {
+    let value_ty = match ty {
+        Type::Enum(enum_no) => &ns.enums[*enum_no].ty,
+        _ => ty,
+    };
+
+    let value = match value_ty {
         Type::Uint(bits) => {
             if value.sign() == Sign::Minus {
                 let mut bs = value.to_signed_bytes_le();

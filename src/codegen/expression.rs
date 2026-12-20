@@ -1029,6 +1029,18 @@ pub fn expression(
             opt,
             target,
         ),
+        ast::Expression::CheckingEnumCast { loc, to, expr } => checking_enum_cast(
+            loc,
+            expr,
+            to,
+            cfg,
+            contract_no,
+            func,
+            ns,
+            vartab,
+            opt,
+            target,
+        ),
         ast::Expression::Trunc { loc, to, expr } => Expression::Trunc {
             loc: *loc,
             ty: to.clone(),
@@ -2845,6 +2857,139 @@ fn checking_trunc(
             var_no: pos,
         }),
     }
+}
+
+fn checking_enum_cast(
+    loc: &pt::Loc,
+    expr: &ast::Expression,
+    ty: &Type,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> Expression {
+    let enum_size = match ty {
+        Type::Enum(enum_no) => ns.enums[*enum_no].values.len(),
+        _ => unreachable!(),
+    };
+
+    let source_ty = expr.ty();
+    let (source_bits, signed) = match &source_ty {
+        Type::Int(bits) => (*bits, true),
+        Type::Uint(bits) => (*bits, false),
+        _ => unreachable!(),
+    };
+
+    // Use at least 16 bits so the comparison can represent 256.
+    let compare_ty = if signed {
+        Type::Int(source_bits.max(16))
+    } else {
+        Type::Uint(source_bits.max(16))
+    };
+
+    let pos = vartab.temp(
+        &pt::Identifier {
+            name: "enum_value".to_owned(),
+            loc: *loc,
+        },
+        &source_ty,
+    );
+
+    let expr = expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
+
+    cfg.add(
+        vartab,
+        Instr::Set {
+            loc: expr.loc(),
+            res: pos,
+            expr,
+        },
+    );
+
+    let value = Expression::Variable {
+        loc: *loc,
+        ty: source_ty.clone(),
+        var_no: pos,
+    };
+
+    let out_of_bounds = cfg.new_basic_block("enum_out_of_bounds".to_string());
+    let in_bounds = cfg.new_basic_block("enum_in_bounds".to_string());
+
+    let check_range = if signed {
+        let block = cfg.new_basic_block("enum_check_range".to_string());
+
+        cfg.add(
+            vartab,
+            Instr::BranchCond {
+                cond: Expression::Less {
+                    loc: *loc,
+                    signed: true,
+                    left: Box::new(value.clone()),
+                    right: Box::new(Expression::NumberLiteral {
+                        loc: *loc,
+                        ty: source_ty.clone(),
+                        value: BigInt::from(0),
+                    }),
+                },
+                true_block: out_of_bounds,
+                false_block: block,
+            },
+        );
+
+        Some(block)
+    } else {
+        None
+    };
+
+    if let Some(block) = check_range {
+        cfg.set_basic_block(block);
+    }
+
+    let compare_value = value.cast(&compare_ty, ns);
+
+    cfg.add(
+        vartab,
+        Instr::BranchCond {
+            cond: Expression::MoreEqual {
+                loc: *loc,
+                signed,
+                left: Box::new(compare_value),
+                right: Box::new(Expression::NumberLiteral {
+                    loc: *loc,
+                    ty: compare_ty,
+                    value: BigInt::from(enum_size),
+                }),
+            },
+            true_block: out_of_bounds,
+            false_block: in_bounds,
+        },
+    );
+
+    cfg.set_basic_block(out_of_bounds);
+
+    log_runtime_error(
+        opt.log_runtime_errors,
+        "enum conversion out of bounds",
+        *loc,
+        cfg,
+        vartab,
+        ns,
+    );
+
+    assert_failure(
+        loc,
+        SolidityError::Panic(PanicCode::EnumCastOob),
+        ns,
+        cfg,
+        vartab,
+    );
+
+    cfg.set_basic_block(in_bounds);
+
+    value.cast(ty, ns)
 }
 
 fn format_string(

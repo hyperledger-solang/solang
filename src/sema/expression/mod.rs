@@ -404,8 +404,7 @@ impl Expression {
             (Type::Bytes(1), Type::Enum(_)) if !implicit => {
                 self.cast_types(loc, &Type::Uint(8), to, implicit, ns, diagnostics)
             }
-            (Type::Uint(from_width), Type::Enum(enum_no))
-            | (Type::Int(from_width), Type::Enum(enum_no)) => {
+            (Type::Uint(_), Type::Enum(enum_no)) | (Type::Int(_), Type::Enum(enum_no)) => {
                 if implicit {
                     diagnostics.push(Diagnostic::cast_error(
                         *loc,
@@ -445,26 +444,11 @@ impl Expression {
                     ));
                 }
 
-                let to_width = enum_ty.ty.bits(ns);
-
-                // TODO needs runtime checks
-                match from_width.cmp(&to_width) {
-                    Ordering::Greater => Ok(Expression::Trunc {
-                        loc: *loc,
-                        to: to.clone(),
-                        expr: Box::new(self.clone()),
-                    }),
-                    Ordering::Less => Ok(Expression::ZeroExt {
-                        loc: *loc,
-                        to: to.clone(),
-                        expr: Box::new(self.clone()),
-                    }),
-                    Ordering::Equal => Ok(Expression::Cast {
-                        loc: *loc,
-                        to: to.clone(),
-                        expr: Box::new(self.clone()),
-                    }),
-                }
+                Ok(Expression::CheckingEnumCast {
+                    loc: *loc,
+                    to: to.clone(),
+                    expr: Box::new(self.clone()),
+                })
             }
             (Type::Enum(enum_no), Type::Uint(to_width))
             | (Type::Enum(enum_no), Type::Int(to_width)) => {
