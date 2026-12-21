@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::build_solidity;
+use crate::{build_solidity, compile_target};
+use solang::Target;
 use soroban_sdk::{
     symbol_short,
     testutils::{AuthorizedFunction, AuthorizedInvocation},
@@ -143,4 +144,22 @@ fn auth_as_curr_contract() {
     );
 
     assert!(errors[0].contains("Failed Diagnostic Event (not emitted)] contract:CAJXGFIU32R2SF4BVXV2EB2XSSUPUBQMNXWJWB5GYS7WE76TFPPR7Q7P, topics:[log], data:[\"VM call trapped with HostError\", get_num, Error(Auth, InvalidAction)"))
+}
+
+#[test]
+fn auth_as_curr_contract_chained_call_is_rejected() {
+    let ns = compile_target(
+        r#"contract Test {
+            function call_b(address c) public returns (uint64) {
+                auth.authAsCurrContract(c)(c);
+                return 1;
+            }
+        }"#,
+        Target::Soroban,
+    );
+
+    assert!(ns
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message == "expression is not a function"));
 }
