@@ -1122,6 +1122,12 @@ pub fn expression(
                 }
             } else if matches!(to, Type::String | Type::DynamicBytes)
                 && matches!(expr.ty(), Type::String | Type::DynamicBytes)
+                // On Soroban, string and bytes are distinct host objects, so
+                // the cast must be kept: eliding it would leave the value
+                // typed as the source type and it would be encoded as the
+                // wrong host object (e.g. a String passed to a hash host
+                // function expecting Bytes traps with InvalidInput).
+                && (ns.target != Target::Soroban || *to == expr.ty())
             {
                 expression(expr, cfg, contract_no, func, ns, vartab, opt, target)
             } else {
