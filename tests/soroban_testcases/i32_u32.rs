@@ -2,7 +2,7 @@
 
 use crate::build_solidity;
 use soroban_sdk::testutils::Events as _;
-use soroban_sdk::{FromVal, IntoVal, Symbol, Val};
+use soroban_sdk::{FromVal, IntoVal, Map, Symbol, Val};
 
 #[test]
 fn i32_u32_encode_decode_roundtrip() {
@@ -216,6 +216,14 @@ fn i32_u32_storage_collections_and_events() {
     let events = env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(u32::from_val(env, &topics.get(0).unwrap()), 101);
-    assert_eq!(i32::from_val(env, &data), -5);
+    assert_eq!(topics.len(), 2);
+    assert_eq!(
+        Symbol::from_val(env, &topics.get(0).unwrap()),
+        Symbol::new(env, "Log32")
+    );
+    assert_eq!(u32::from_val(env, &topics.get(1).unwrap()), 101);
+    let i_val = Map::<Symbol, Val>::from_val(env, &data)
+        .get(Symbol::new(env, "i"))
+        .unwrap();
+    assert_eq!(i32::from_val(env, &i_val), -5);
 }
