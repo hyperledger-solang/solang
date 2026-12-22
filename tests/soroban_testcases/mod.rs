@@ -78,5 +78,6 @@ mod to_xdr;
 mod token;
 mod try_catch;
 mod ttl;
+mod tuple_assignment;
 mod udvt;
 mod unsupported_parameters;
