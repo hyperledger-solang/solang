@@ -4497,7 +4497,7 @@ fn hoist_subscript_indices(
     }
 }
 
-fn strip_loads<'a>(expr: &'a ast::Expression) -> &'a ast::Expression {
+fn strip_loads(expr: &ast::Expression) -> &ast::Expression {
     match expr {
         ast::Expression::Load { expr, .. } | ast::Expression::StorageLoad { expr, .. } => {
             strip_loads(expr)
@@ -4561,7 +4561,7 @@ fn replace_compound_lhs(
         | ast::Expression::BitwiseXor { left, .. }
         | ast::Expression::ShiftLeft { left, .. }
         | ast::Expression::ShiftRight { left, .. } => {
-            *left = Box::new(replace_inner_load(left, old_lhs, new_lhs));
+            **left = replace_inner_load(left, old_lhs, new_lhs);
         }
         _ => {}
     }
