@@ -14,8 +14,8 @@ use self::encoding::{
 };
 use self::events::SorobanEventEmitter;
 use self::storage_path::{
-    is_descent_storage_expr, lower_storage_path, path_delete_map, path_load, path_load_map,
-    path_store, Idx,
+    is_descent_storage_expr, is_storage_bytes_path_expr, lower_storage_path, path_delete_map,
+    path_load, path_load_map, path_store, Idx,
 };
 use crate::codegen::cfg::{ASTFunction, ControlFlowGraph, Instr, InternalCallTy};
 use crate::codegen::error::CodegenError;
@@ -1407,7 +1407,7 @@ pub(crate) fn soroban_storage_assign(
     } = left
     {
         if array_ty.is_storage_bytes() {
-            if !is_descent_storage_expr(array) {
+            if !is_storage_bytes_path_expr(array) {
                 return None;
             }
             let val_ty = cfg_right.ty();
