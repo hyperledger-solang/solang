@@ -1673,6 +1673,19 @@ fn function_cfg(
     // populate the argument variables
     populate_arguments(func, &mut cfg, &mut vartab);
 
+    // Soroban storage-ref descriptor model: a `storage` parameter receives a runtime
+    // descriptor handle from the caller. Register it so its uses in the callee route
+    // through the descriptor zipper.
+    if ns.target == Target::Soroban {
+        for (i, arg) in func.symtable.arguments.iter().enumerate() {
+            if let Some(pos) = arg {
+                if matches!(func.params[i].ty, Type::StorageRef(..)) {
+                    vartab.descriptor_refs.insert(*pos);
+                }
+            }
+        }
+    }
+
     // Hold your breath, this is the trickest part of the codegen ahead.
     // For each contract, the top-level constructor calls the base constructors. The base
     // constructors do not call their base constructors; everything is called from the top

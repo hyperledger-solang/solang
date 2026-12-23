@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::encoding::{soroban_decode_arg, soroban_encode_arg};
-use super::storage_path::{is_descent_storage_expr, lower_storage_path, path_load, path_store};
+use super::storage_path::{
+    is_descent_storage_expr, lower_storage_loc, storage_loc_load, storage_loc_store,
+};
 use super::{load_raw_handle, soroban_host_call};
 use crate::codegen::cfg::ControlFlowGraph;
 use crate::codegen::expression::expression;
@@ -38,9 +40,9 @@ pub(crate) fn soroban_bytes_push(
     let value = expression(&args[1], cfg, contract_no, func, ns, vartab, opt, target);
     let byte_val = encode_byte(value, cfg, vartab, ns);
 
-    let (dest, path, storage_type) =
-        lower_storage_path(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let (dest, sloc, storage_type) =
+        lower_storage_loc(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
+    let handle = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
     let new_handle = soroban_host_call(
         loc,
         "bytes_push",
@@ -50,7 +52,7 @@ pub(crate) fn soroban_bytes_push(
         cfg,
         vartab,
     );
-    path_store(&path, new_handle, &storage_type, cfg, vartab, ns);
+    storage_loc_store(&sloc, new_handle, &storage_type, cfg, vartab, ns);
     dest
 }
 
@@ -66,9 +68,9 @@ pub(crate) fn soroban_bytes_pop(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> Expression {
-    let (_, path, storage_type) =
-        lower_storage_path(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let (_, sloc, storage_type) =
+        lower_storage_loc(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
+    let handle = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
     let new_handle = soroban_host_call(
         loc,
         "bytes_pop",
@@ -78,7 +80,7 @@ pub(crate) fn soroban_bytes_pop(
         cfg,
         vartab,
     );
-    path_store(&path, new_handle, &storage_type, cfg, vartab, ns);
+    storage_loc_store(&sloc, new_handle, &storage_type, cfg, vartab, ns);
     Expression::Undefined {
         ty: return_ty.clone(),
     }
@@ -99,9 +101,9 @@ pub(crate) fn soroban_bytes_subscript_read(
     if !is_descent_storage_expr(container) {
         return None;
     }
-    let (_, path, storage_type) =
-        lower_storage_path(container, cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let (_, sloc, storage_type) =
+        lower_storage_loc(container, cfg, contract_no, func, ns, vartab, opt, target);
+    let handle = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
 
     let idx = expression(index, cfg, contract_no, func, ns, vartab, opt, target);
     let idx_val = soroban_encode_arg(idx.cast(&Type::Uint(32), ns), cfg, vartab, ns);
@@ -135,9 +137,9 @@ pub(crate) fn soroban_storage_bytes_subscript_write(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) {
-    let (_, path, storage_type) =
-        lower_storage_path(container, cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let (_, sloc, storage_type) =
+        lower_storage_loc(container, cfg, contract_no, func, ns, vartab, opt, target);
+    let handle = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
 
     let idx = expression(index, cfg, contract_no, func, ns, vartab, opt, target);
     let idx_val = soroban_encode_arg(idx.cast(&Type::Uint(32), ns), cfg, vartab, ns);
@@ -151,7 +153,7 @@ pub(crate) fn soroban_storage_bytes_subscript_write(
         cfg,
         vartab,
     );
-    path_store(&path, new_handle, &storage_type, cfg, vartab, ns);
+    storage_loc_store(&sloc, new_handle, &storage_type, cfg, vartab, ns);
 }
 
 pub(crate) fn soroban_bytes_length(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::encoding::{soroban_decode_arg, soroban_storage_encode_arg};
-use super::storage_path::{lower_storage_path, path_load, path_store};
+use super::storage_path::{lower_storage_loc, storage_loc_load, storage_loc_store};
 use super::{load_raw_handle, soroban_host_call, soroban_vec_handle_ty};
 use crate::codegen::cfg::ControlFlowGraph;
 use crate::codegen::expression::expression;
@@ -55,11 +55,11 @@ pub(crate) fn soroban_storage_push(
         let elem_ty = vec_ty.storage_array_elem().deref_into();
         elem_ty.default(ns).unwrap()
     };
-    let (dest, path, storage_type) =
-        lower_storage_path(base, cfg, contract_no, func, ns, vartab, opt, target);
-    let old_vec_obj = path_load(&path, &storage_type, cfg, vartab, ns);
+    let (dest, sloc, storage_type) =
+        lower_storage_loc(base, cfg, contract_no, func, ns, vartab, opt, target);
+    let old_vec_obj = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
     let new_vec_var = soroban_vec_push_back(loc, old_vec_obj, &vec_ty, value, cfg, ns, vartab);
-    path_store(&path, new_vec_var, &storage_type, cfg, vartab, ns);
+    storage_loc_store(&sloc, new_vec_var, &storage_type, cfg, vartab, ns);
     dest
 }
 
@@ -97,11 +97,11 @@ pub(crate) fn soroban_storage_pop(
     let base = &args[0];
     let vec_ty = base.ty();
 
-    let (_, path, storage_type) =
-        lower_storage_path(base, cfg, contract_no, func, ns, vartab, opt, target);
-    let old_vec_obj = path_load(&path, &storage_type, cfg, vartab, ns);
+    let (_, sloc, storage_type) =
+        lower_storage_loc(base, cfg, contract_no, func, ns, vartab, opt, target);
+    let old_vec_obj = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
     let new_vec_var = soroban_vec_pop_back(loc, old_vec_obj, &vec_ty, cfg, vartab);
-    path_store(&path, new_vec_var, &storage_type, cfg, vartab, ns);
+    storage_loc_store(&sloc, new_vec_var, &storage_type, cfg, vartab, ns);
 
     Expression::Undefined {
         ty: return_ty.clone(),

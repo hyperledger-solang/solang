@@ -14,8 +14,8 @@ use self::encoding::{
 };
 use self::events::SorobanEventEmitter;
 use self::storage_path::{
-    is_descent_storage_expr, lower_storage_path, path_delete_map, path_load, path_load_map,
-    path_store, Idx,
+    is_descent_storage_expr, lower_storage_loc, path_delete_map, path_store, storage_loc_load,
+    storage_loc_load_value, storage_loc_store, Idx, StorageLoc,
 };
 use crate::codegen::cfg::{ASTFunction, ControlFlowGraph, Instr, InternalCallTy};
 use crate::codegen::error::CodegenError;
@@ -1399,6 +1399,12 @@ pub(crate) fn soroban_storage_assign(
     if !left.ty().is_contract_storage() {
         return None;
     }
+    // Re-point of a bare storage-ref local (`y = arr[1]`): this rebinds the pointer,
+    // it is not a store-through. The rhs is already a descriptor handle, so let the
+    // normal `Instr::Set` / phi machinery carry it (the ref var is already registered).
+    if matches!(left, ast::Expression::Variable { ty, .. } if matches!(ty, Type::StorageRef(..))) {
+        return None;
+    }
     if let ast::Expression::Subscript {
         array_ty,
         array,
@@ -1457,9 +1463,9 @@ pub(crate) fn soroban_storage_assign(
         var_no: pos,
     };
     let encoded = soroban_storage_encode_arg(value.clone(), cfg, vartab, ns);
-    let (_, loc, storage_type) =
-        lower_storage_path(left, cfg, contract_no, func, ns, vartab, opt, target);
-    path_store(&loc, encoded, &storage_type, cfg, vartab, ns);
+    let (_, sloc, storage_type) =
+        lower_storage_loc(left, cfg, contract_no, func, ns, vartab, opt, target);
+    storage_loc_store(&sloc, encoded, &storage_type, cfg, vartab, ns);
 
     Some(value)
 }
@@ -1478,15 +1484,23 @@ pub(crate) fn soroban_storage_delete(
     if !is_descent_storage_expr(expr) {
         return false;
     }
-    let (_, path, storage_type) =
-        lower_storage_path(expr, cfg, contract_no, func, ns, vartab, opt, target);
-    match path.idxs.last() {
-        Some(Idx::Map { .. }) => path_delete_map(&path, &storage_type, cfg, vartab, ns),
-        Some(Idx::Field(_) | Idx::Array(_)) => {
+    let (_, sloc, storage_type) =
+        lower_storage_loc(expr, cfg, contract_no, func, ns, vartab, opt, target);
+    match &sloc {
+        StorageLoc::Static(path) => match path.idxs.last() {
+            Some(Idx::Map { .. }) => path_delete_map(path, &storage_type, cfg, vartab, ns),
+            Some(Idx::Field(_) | Idx::Array(_) | Idx::Raw(_)) => {
+                let def = soroban_default_handle(&expr.loc(), ty, cfg, vartab, ns);
+                path_store(path, def, &storage_type, cfg, vartab, ns);
+            }
+            None => return false,
+        },
+        // Delete through a descriptor-backed ref: reset the leaf to its default.
+        // (Map-key delete through a ref is Phase 2.)
+        StorageLoc::Descriptor { .. } => {
             let def = soroban_default_handle(&expr.loc(), ty, cfg, vartab, ns);
-            path_store(&path, def, &storage_type, cfg, vartab, ns);
+            storage_loc_store(&sloc, def, &storage_type, cfg, vartab, ns);
         }
-        None => return false,
     }
     true
 }
@@ -1509,13 +1523,9 @@ pub(crate) fn soroban_storage_load(
     // Struct member / array element: descend the single VecObject ledger entry
     // (load root handle, vec_get each index) then decode the value.
     if !is_bytes_subscript && is_descent_storage_expr(base) {
-        let (_, path, storage_type) =
-            lower_storage_path(base, cfg, contract_no, func, ns, vartab, opt, target);
-        let handle = if path.idxs.iter().any(|i| matches!(i, Idx::Map { .. })) {
-            path_load_map(&path, ty, &storage_type, cfg, vartab, ns)
-        } else {
-            path_load(&path, &storage_type, cfg, vartab, ns)
-        };
+        let (_, sloc, storage_type) =
+            lower_storage_loc(base, cfg, contract_no, func, ns, vartab, opt, target);
+        let handle = storage_loc_load_value(&sloc, ty, &storage_type, cfg, vartab, ns);
         return soroban_storage_decode_arg(handle, cfg, vartab, ns, Some(ty.clone()));
     }
 
@@ -1557,10 +1567,10 @@ pub(crate) fn soroban_storage_incdec(
         _ => unreachable!("soroban_storage_incdec: not an inc/dec node"),
     };
 
-    let (_, path, storage_type) =
-        lower_storage_path(var, cfg, contract_no, func, ns, vartab, opt, target);
+    let (_, sloc, storage_type) =
+        lower_storage_loc(var, cfg, contract_no, func, ns, vartab, opt, target);
 
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let handle = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
     let old = soroban_storage_decode_arg(handle, cfg, vartab, ns, Some(ty.clone()));
     let old_no = vartab.temp_anonymous(ty);
     cfg.add(
@@ -1615,7 +1625,7 @@ pub(crate) fn soroban_storage_incdec(
     };
 
     let encoded = soroban_storage_encode_arg(new_var.clone(), cfg, vartab, ns);
-    path_store(&path, encoded, &storage_type, cfg, vartab, ns);
+    storage_loc_store(&sloc, encoded, &storage_type, cfg, vartab, ns);
 
     Some(if is_post { old_var } else { new_var })
 }
@@ -1644,9 +1654,9 @@ pub(crate) fn soroban_storage_array_length_ast(
         _ => return None,
     };
 
-    let (_, path, storage_type) =
-        lower_storage_path(array, cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let (_, sloc, storage_type) =
+        lower_storage_loc(array, cfg, contract_no, func, ns, vartab, opt, target);
+    let handle = storage_loc_load(&sloc, &storage_type, cfg, vartab, ns);
     Some(match len_kind {
         LengthKind::Vec => arrays::soroban_vec_len(&array.loc(), ty, handle, cfg, vartab, ns),
         LengthKind::Bytes => bytes::soroban_obj_length(

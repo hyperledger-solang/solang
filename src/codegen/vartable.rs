@@ -22,6 +22,11 @@ pub struct Vartable {
     pub vars: Vars,
     pub next_id: usize,
     pub dirty: Vec<DirtyTracker>,
+    /// Soroban storage-ref descriptor model: var_nos whose `StorageRef` value is a
+    /// runtime descriptor handle (bound by the construction phase), as opposed to a
+    /// legacy top-level raw slot. `lower_storage_loc` routes these through the
+    /// descriptor zipper; everything else keeps the static path model.
+    pub descriptor_refs: std::collections::HashSet<usize>,
 }
 
 pub struct DirtyTracker {
@@ -57,6 +62,7 @@ impl Vartable {
             vars,
             dirty: Vec::new(),
             next_id,
+            descriptor_refs: Default::default(),
         }
     }
 
@@ -111,6 +117,7 @@ impl Vartable {
             vars: IndexMap::new(),
             dirty: Vec::new(),
             next_id,
+            descriptor_refs: Default::default(),
         }
     }
 
