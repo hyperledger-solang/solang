@@ -3451,7 +3451,10 @@ pub fn emit_function_call(
                     args.insert(
                         0,
                         Expression::BytesLiteral {
-                            loc: *loc,
+                            // Loc::Codegen marks this as the compiler-generated
+                            // callee name, which soroban_encode emits as a
+                            // Symbol rather than a String object.
+                            loc: pt::Loc::Codegen,
                             ty: Type::String,
                             value: name.into_bytes(),
                         },
