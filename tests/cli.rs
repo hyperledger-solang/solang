@@ -94,6 +94,50 @@ fn create_output_dir() {
 }
 
 #[test]
+fn contract_selection() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("Pair.sol"),
+        "contract A { function a() public pure returns (uint32) { return 1; } }
+         contract B { function b() public pure returns (uint32) { return 2; } }",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("select.toml"),
+        r#"[package]
+input_files = ["Pair.sol"]
+contracts = ["B"]
+[target]
+name = "solana"
+"#,
+    )
+    .unwrap();
+
+    for (dir, args, selected, excluded) in [
+        (
+            "cli",
+            &["--target", "solana", "Pair.sol", "--contract", "A"][..],
+            "A",
+            "B",
+        ),
+        ("config", &["--config-file", "select.toml"][..], "B", "A"),
+    ] {
+        cargo_bin_cmd!("solang")
+            .current_dir(tmp.path())
+            .args(["compile", "-o", dir])
+            .args(args)
+            .assert()
+            .success();
+
+        let output = tmp.path().join(dir);
+        for ext in ["so", "json"] {
+            assert!(output.join(format!("{selected}.{ext}")).is_file());
+            assert!(!output.join(format!("{excluded}.{ext}")).exists());
+        }
+    }
+}
+
+#[test]
 fn basic_compilation_from_toml() {
     let mut new_cmd = cargo_bin_cmd!("solang");
     let tmp = TempDir::new_in("tests").unwrap();
