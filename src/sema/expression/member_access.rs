@@ -475,6 +475,10 @@ pub(super) fn member_access(
                 });
             }
             if id.name == "selector" {
+                if ns.target == Target::Soroban {
+                    diagnostics.push(soroban_selector_error(loc));
+                    return Err(());
+                }
                 used_variable(ns, &expr, symtable);
                 return Ok(Expression::Builtin {
                     loc: e.loc(),
@@ -487,6 +491,10 @@ pub(super) fn member_access(
         Type::InternalFunction { .. } => {
             if let Expression::InternalFunction { .. } = expr {
                 if id.name == "selector" {
+                    if ns.target == Target::Soroban {
+                        diagnostics.push(soroban_selector_error(loc));
+                        return Err(());
+                    }
                     used_variable(ns, &expr, symtable);
                     return Ok(Expression::Builtin {
                         loc: e.loc(),
@@ -503,6 +511,14 @@ pub(super) fn member_access(
     diagnostics.push(Diagnostic::error(*loc, format!("'{}' not found", id.name)));
 
     Err(())
+}
+
+/// Function selectors are a hash of the EVM function signature; Soroban calls functions by name
+fn soroban_selector_error(loc: &pt::Loc) -> Diagnostic {
+    Diagnostic::error(
+        *loc,
+        "function selectors are not available on Soroban, because Soroban calls functions by name, not by selector".into(),
+    )
 }
 
 fn contract_constant(
