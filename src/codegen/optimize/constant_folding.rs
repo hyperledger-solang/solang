@@ -701,6 +701,22 @@ fn bigint_to_expression(
                 value
             }
         }
+        Type::Enum(n) => {
+            let bits = ns.enums[*n].ty.bits(ns);
+            if value.sign() == Sign::Minus {
+                let mut bs = value.to_signed_bytes_le();
+                bs.resize(bits as usize / 8, 0xff);
+
+                BigInt::from_bytes_le(Sign::Plus, &bs)
+            } else if value.bits() > bits as u64 {
+                let (_, mut bs) = value.to_bytes_le();
+                bs.truncate(bits as usize / 8);
+
+                BigInt::from_bytes_le(Sign::Plus, &bs)
+            } else {
+                value
+            }
+        }
         Type::Int(bits) => {
             let mut bs = value.to_signed_bytes_le();
 

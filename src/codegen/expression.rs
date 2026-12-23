@@ -2251,6 +2251,40 @@ fn abi_encode_call(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> Expression {
+    // Soroban calls a function by name, so the payload for `address.call` is the name of the
+    // function followed by the arguments, the same as `abi.encode("name", args...)`. Use the
+    // name the callee exports (the same rule as typed external calls and soroban/dispatch.rs).
+    if ns.target == Target::Soroban {
+        if let Some(
+            ast::Expression::ExternalFunction { function_no, .. }
+            | ast::Expression::InternalFunction { function_no, .. },
+        ) = args.first()
+        {
+            let dest_func = &ns.functions[*function_no];
+            let name = match dest_func.contract_no {
+                Some(no) if dest_func.mangled_name_contracts.contains(&no) => {
+                    dest_func.mangled_name.clone()
+                }
+                _ => dest_func.id.name.clone(),
+            };
+
+            let mut encode_args = vec![Expression::BytesLiteral {
+                loc: *loc,
+                ty: Type::String,
+                value: name.into_bytes(),
+            }];
+            encode_args.extend(
+                args[1..]
+                    .iter()
+                    .map(|v| expression(v, cfg, contract_no, func, ns, vartab, opt, target)),
+            );
+
+            return target
+                .abi_encode(loc, encode_args, ns, vartab, cfg, false)
+                .0;
+        }
+    }
+
     let mut args_iter = args.iter();
     let selector = expression(
         &ast::Expression::Builtin {
@@ -3545,7 +3579,10 @@ pub fn emit_function_call(
                     args.insert(
                         0,
                         Expression::BytesLiteral {
-                            loc: *loc,
+                            // Loc::Codegen marks this as the compiler-generated
+                            // callee name, which soroban_encode emits as a
+                            // Symbol rather than a String object.
+                            loc: pt::Loc::Codegen,
                             ty: Type::String,
                             value: name.into_bytes(),
                         },
