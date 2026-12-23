@@ -16,6 +16,7 @@ use crate::codegen::targets::polkadot::return_code as polkadot;
 use crate::codegen::targets::soroban::bytes::{
     soroban_bytes_length, soroban_bytes_subscript_read, soroban_strings_length,
 };
+use crate::codegen::targets::soroban::storage_path::{encode_descriptor, lower_storage_path};
 use crate::codegen::targets::soroban::{
     soroban_address_compare, soroban_storage_array_length_ast, soroban_storage_assign,
     soroban_storage_incdec, soroban_storage_load,
@@ -613,6 +614,26 @@ pub fn expression(
 
             let mut cfg_right = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
 
+            // Soroban: re-pointing a storage-ref local to a bare top-level state variable
+            // (`r = b`) must bind a 0-step descriptor, not the raw slot `expression(b)`
+            // yields (nested subscripts/members and ref-returning calls already lower to a
+            // descriptor). Same wrapping as declaration / return / call-argument sites.
+            if ns.target == Target::Soroban {
+                if let ast::Expression::Variable {
+                    ty: Type::StorageRef(..),
+                    ..
+                } = &**left
+                {
+                    if matches!(right.ty(), Type::StorageRef(..))
+                        && matches!(&**right, ast::Expression::StorageVariable { .. })
+                    {
+                        let (_, path, storage_type) =
+                            lower_storage_path(right, cfg, contract_no, func, ns, vartab, opt, target);
+                        cfg_right = encode_descriptor(&path, &storage_type, cfg, vartab, ns);
+                    }
+                }
+            }
+
             // If an assignment where the left hand side is an array, call a helper function that updates the temp variable.
             if let ast::Expression::Variable {
                 ty: Type::Array(..),
@@ -934,6 +955,19 @@ pub fn expression(
             expr: var,
             field: field_no,
         } if ty.is_contract_storage() => {
+            // Soroban: a storage struct-member rvalue produces a reference → descriptor
+            // built from the full AST chain (same as the array-subscript case).
+            if ns.target == Target::Soroban {
+                let ast_mem = ast::Expression::StructMember {
+                    loc: *loc,
+                    ty: ty.clone(),
+                    expr: var.clone(),
+                    field: *field_no,
+                };
+                let (_, path, storage_type) =
+                    lower_storage_path(&ast_mem, cfg, contract_no, func, ns, vartab, opt, target);
+                return encode_descriptor(&path, &storage_type, cfg, vartab, ns);
+            }
             if let Type::Struct(struct_ty) = var.ty().deref_any() {
                 let var_expr = expression(var, cfg, contract_no, func, ns, vartab, opt, target);
                 target.lower_storage_struct_member(
@@ -3140,7 +3174,30 @@ pub fn emit_function_call(
             {
                 let args = args
                     .iter()
-                    .map(|a| expression(a, cfg, caller_contract_no, func, ns, vartab, opt, target))
+                    .map(|a| {
+                        // Soroban: a bare top-level `storage` state variable passed as a
+                        // storage-ref argument must be handed over as a 0-step descriptor,
+                        // not its raw slot (nested subscripts/members and ref variables
+                        // already lower to a descriptor via the construction arms).
+                        if ns.target == Target::Soroban
+                            && matches!(a.ty(), Type::StorageRef(..))
+                            && matches!(a, ast::Expression::StorageVariable { .. })
+                        {
+                            let (_, path, storage_type) = lower_storage_path(
+                                a,
+                                cfg,
+                                caller_contract_no,
+                                func,
+                                ns,
+                                vartab,
+                                opt,
+                                target,
+                            );
+                            encode_descriptor(&path, &storage_type, cfg, vartab, ns)
+                        } else {
+                            expression(a, cfg, caller_contract_no, func, ns, vartab, opt, target)
+                        }
+                    })
                     .collect();
 
                 let function_no = if let Some(signature) = signature {
@@ -3678,6 +3735,27 @@ fn array_subscript(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> Expression {
+    // Soroban: a storage subscript used as an rvalue (passed as an argument,
+    // returned, or bound to a `storage` local) *produces a reference*. Encode it
+    // as a descriptor from the full AST chain, rather than leaking a symbolic
+    // Subscript to emit. (Reads go through StorageLoad; writes/pushes call
+    // lower_storage_path directly, so neither reaches here.)
+    if ns.target == Target::Soroban
+        && matches!(array_ty, Type::StorageRef(..))
+        && !array_ty.is_storage_bytes()
+    {
+        let ast_sub = ast::Expression::Subscript {
+            loc: *loc,
+            ty: elem_ty.clone(),
+            array_ty: array_ty.clone(),
+            array: Box::new(array.clone()),
+            index: Box::new(index.clone()),
+        };
+        let (_, path, storage_type) =
+            lower_storage_path(&ast_sub, cfg, contract_no, func, ns, vartab, opt, target);
+        return encode_descriptor(&path, &storage_type, cfg, vartab, ns);
+    }
+
     if array_ty.is_storage_bytes() {
         if ns.target == Target::Soroban {
             if let Some(byte) = soroban_bytes_subscript_read(

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::codegen::interface::TargetCodegen;
 use crate::codegen::targets::soroban::soroban_storage_delete;
+use crate::codegen::targets::soroban::storage_path::{encode_descriptor, lower_storage_path};
 use crate::sema::ast::{
     self, ArrayLength, DestructureField, Function, Namespace, RetrieveType, SolanaAccount,
     Statement, Type, Type::Uint,
@@ -60,7 +61,7 @@ pub(crate) fn statement(
                 }
             }
         }
-        Statement::VariableDecl(loc, pos, _, Some(init)) => {
+        Statement::VariableDecl(loc, pos, param, Some(init)) => {
             if should_remove_variable(*pos, func, opt, ns) {
                 let mut params = SideEffectsCheckParameters {
                     cfg,
@@ -73,6 +74,33 @@ pub(crate) fn statement(
                 };
                 //If we remove the assignment, we must keep expressions that have side effects
                 init.recurse(&mut params, process_side_effects_expressions);
+                return;
+            }
+
+            // Soroban storage-ref descriptor model: every `storage` local is bound to a
+            // runtime descriptor handle (uniform — top-level and nested alike), and
+            // registered so its uses route through the descriptor zipper.
+            if ns.target == Target::Soroban && matches!(param.ty, Type::StorageRef(..)) {
+                let desc = if matches!(init.as_ref(), ast::Expression::StorageVariable { .. }) {
+                    // Top-level state var: a 0-step descriptor rooted at its slot.
+                    let (_, path, storage_type) = lower_storage_path(
+                        init, cfg, contract_no, Some(func), ns, vartab, opt, target,
+                    );
+                    encode_descriptor(&path, &storage_type, cfg, vartab, ns)
+                } else {
+                    // Nested subscript/member, another ref, or a ref-returning call:
+                    // expression() already yields a descriptor handle.
+                    expression(init, cfg, contract_no, Some(func), ns, vartab, opt, target)
+                };
+                vartab.descriptor_refs.insert(*pos);
+                cfg.add(
+                    vartab,
+                    Instr::Set {
+                        loc: *loc,
+                        res: *pos,
+                        expr: desc,
+                    },
+                );
                 return;
             }
 
@@ -845,6 +873,33 @@ fn if_then_else(
     cfg.set_basic_block(endif);
 }
 
+/// Soroban: returning a bare top-level `storage` state variable must hand back a
+/// 0-step descriptor (not the raw slot), so the caller receives a uniform
+/// descriptor handle. Nested subscripts/members and ref-returning calls already
+/// lower to a descriptor via `expression()`.
+#[allow(clippy::too_many_arguments)]
+fn soroban_ref_return_value(
+    expr: &ast::Expression,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: &Function,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> Expression {
+    if ns.target == Target::Soroban
+        && matches!(expr.ty(), Type::StorageRef(..))
+        && matches!(expr, ast::Expression::StorageVariable { .. })
+    {
+        let (_, path, storage_type) =
+            lower_storage_path(expr, cfg, contract_no, Some(func), ns, vartab, opt, target);
+        encode_descriptor(&path, &storage_type, cfg, vartab, ns)
+    } else {
+        expression(expr, cfg, contract_no, Some(func), ns, vartab, opt, target)
+    }
+}
+
 fn returns(
     expr: &ast::Expression,
     cfg: &mut ControlFlowGraph,
@@ -902,16 +957,16 @@ fn returns(
 
         ast::Expression::List { list, .. } => list
             .iter()
-            .map(|e| expression(e, cfg, contract_no, Some(func), ns, vartab, opt, target))
+            .map(|e| soroban_ref_return_value(e, cfg, contract_no, func, ns, vartab, opt, target))
             .collect::<Vec<Expression>>(),
 
         // Can be any other expression
         _ => {
-            vec![expression(
+            vec![soroban_ref_return_value(
                 expr,
                 cfg,
                 contract_no,
-                Some(func),
+                func,
                 ns,
                 vartab,
                 opt,

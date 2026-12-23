@@ -58,6 +58,7 @@ mod multiple_returns;
 mod nested_structs;
 mod print;
 mod range_checks;
+mod ref_types;
 mod sha256;
 mod small_ints;
 mod storage;
