@@ -972,6 +972,8 @@ pub enum Expression {
     Divide {
         loc: pt::Loc,
         ty: Type,
+        /// Do not check for overflow, i.e. in `unchecked {}` block
+        unchecked: bool,
         left: Box<Expression>,
         right: Box<Expression>,
     },
