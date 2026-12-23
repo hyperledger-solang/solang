@@ -411,6 +411,7 @@ pub(super) fn divide(
     Ok(Expression::Divide {
         loc: *loc,
         ty: ty.clone(),
+        unchecked: context.unchecked,
         left: Box::new(left.cast(&l.loc(), &ty, true, ns, diagnostics)?),
         right: Box::new(right.cast(&r.loc(), &ty, true, ns, diagnostics)?),
     })

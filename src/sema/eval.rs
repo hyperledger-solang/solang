@@ -476,6 +476,7 @@ pub(crate) fn eval_constants_in_expression(
             ty,
             left,
             right,
+            ..
         } => {
             let left = eval_operand(left, diagnostics);
             let right = eval_operand(right, diagnostics);
