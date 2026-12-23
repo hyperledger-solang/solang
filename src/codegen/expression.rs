@@ -487,99 +487,54 @@ pub fn expression(
             )),
             signed: *sign,
         },
-        ast::Expression::Equal { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
-            if ns.target == Target::Soroban && l.ty().is_address() {
-                return soroban_address_compare(loc, l, r, true, cfg, vartab);
-            }
-            Expression::Equal {
-                loc: *loc,
-                left: Box::new(l),
-                right: Box::new(r),
-            }
-        }
-        ast::Expression::NotEqual { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
-            if ns.target == Target::Soroban && l.ty().is_address() {
-                return soroban_address_compare(loc, l, r, false, cfg, vartab);
-            }
-            Expression::NotEqual {
-                loc: *loc,
-                left: Box::new(l),
-                right: Box::new(r),
-            }
-        }
-        ast::Expression::More { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
+        ast::Expression::Equal { loc, left, right }
+        | ast::Expression::NotEqual { loc, left, right }
+        | ast::Expression::More { loc, left, right }
+        | ast::Expression::MoreEqual { loc, left, right }
+        | ast::Expression::Less { loc, left, right }
+        | ast::Expression::LessEqual { loc, left, right } => {
+            let left = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
+            let right = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
+            let (left, right) = if ns.target == Target::Soroban && left.ty().is_address() {
+                soroban_address_compare(loc, left, right, cfg, vartab)
+            } else {
+                (left, right)
+            };
 
-            Expression::More {
-                loc: *loc,
-                signed: l.ty().is_signed_int(ns),
-                left: Box::new(l),
-                right: Box::new(r),
+            let loc = *loc;
+            let signed = left.ty().is_signed_int(ns);
+            let left = Box::new(left);
+            let right = Box::new(right);
+            match expr {
+                ast::Expression::Equal { .. } => Expression::Equal { loc, left, right },
+                ast::Expression::NotEqual { .. } => Expression::NotEqual { loc, left, right },
+                ast::Expression::More { .. } => Expression::More {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                ast::Expression::MoreEqual { .. } => Expression::MoreEqual {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                ast::Expression::Less { .. } => Expression::Less {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                ast::Expression::LessEqual { .. } => Expression::LessEqual {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                _ => unreachable!(),
             }
         }
-        ast::Expression::MoreEqual { loc, left, right } => Expression::MoreEqual {
-            loc: *loc,
-            signed: left.ty().is_signed_int(ns),
-            left: Box::new(expression(
-                left,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-            right: Box::new(expression(
-                right,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-        },
-        ast::Expression::Less { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
-            Expression::Less {
-                loc: *loc,
-                signed: l.ty().is_signed_int(ns),
-                left: Box::new(l),
-                right: Box::new(r),
-            }
-        }
-        ast::Expression::LessEqual { loc, left, right } => Expression::LessEqual {
-            loc: *loc,
-            signed: left.ty().is_signed_int(ns),
-            left: Box::new(expression(
-                left,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-            right: Box::new(expression(
-                right,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-        },
         ast::Expression::ConstantVariable {
             contract_no: Some(var_contract_no),
             var_no,
