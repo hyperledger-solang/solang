@@ -1869,6 +1869,7 @@ fn unsupported_parameter_type(ty: &Type, ns: &Namespace) -> Option<String> {
         Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref()) => {
             Some(format!("{} memory", ty.to_string(ns)))
         }
+        Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
         _ => None,
     }
 }
@@ -1907,6 +1908,7 @@ fn unsupported_return_type(ty: &Type, ns: &Namespace) -> Option<String> {
         Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref()) => {
             Some(format!("{} memory", ty.to_string(ns)))
         }
+        Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
         _ => None,
     }
 }
