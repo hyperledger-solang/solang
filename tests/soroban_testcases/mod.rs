@@ -46,6 +46,7 @@ mod example_pause;
 mod example_simple_account;
 mod example_single_offer;
 mod example_upgradeable_contract;
+mod external_call_literals;
 mod i128_u128;
 mod i256_u256;
 mod keccak256;
