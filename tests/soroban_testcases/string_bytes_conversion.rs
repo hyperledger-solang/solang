@@ -2,7 +2,7 @@
 
 use crate::build_solidity;
 use soroban_sdk::testutils::Events;
-use soroban_sdk::{Bytes, FromVal, IntoVal, String, TryFromVal, Val};
+use soroban_sdk::{Bytes, FromVal, IntoVal, Map, String, Symbol, TryFromVal, Val};
 
 // `string(b)` and `bytes(s)` dropped their target type in codegen, because `string` and
 // `bytes` share a memory representation. On Soroban they are different host objects, so a
@@ -127,12 +127,9 @@ fn converted_string_emitted_as_string() {
     let (_, _, data) = events.last().unwrap();
     let data: Val = data;
 
-    // the event data is a String, not Bytes
-    let name = String::try_from_val(env, &data)
-        .or_else(|_| {
-            soroban_sdk::Vec::<Val>::try_from_val(env, &data)
-                .map(|v| String::from_val(env, &v.get(0).unwrap()))
-        })
-        .unwrap();
+    // the event data is a map keyed by field name; the "name" field is a String, not Bytes
+    let map = Map::<Symbol, Val>::from_val(env, &data);
+    let field = map.get(Symbol::new(env, "name")).unwrap();
+    let name = String::try_from_val(env, &field).unwrap();
     assert_eq!(name, String::from_str(env, "abc"));
 }
