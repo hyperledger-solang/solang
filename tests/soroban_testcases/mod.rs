@@ -54,6 +54,7 @@ mod keccak256;
 mod liquidity_pool;
 mod mappings;
 mod mappings_batch;
+mod mappings_incdec;
 mod math;
 mod modifiers;
 mod multiple_returns;
