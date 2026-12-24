@@ -27,7 +27,7 @@ use crate::codegen::{Expression, HostFunctions};
 use crate::sema::ast;
 use crate::sema::ast::{Function, Namespace, RetrieveType, StructType, Type};
 use num_bigint::{BigInt, Sign};
-use num_traits::{ToPrimitive, Zero};
+use num_traits::Zero;
 use solang_parser::helpers::CodeLocation;
 use solang_parser::{diagnostics::Diagnostic, pt};
 
@@ -1107,12 +1107,20 @@ impl TargetCodegen for SorobanTarget {
                     .map(|v| expression(v, cfg, contract_no, func, ns, vartab, opt, self))
                     .collect();
 
-                let var_no = match arguments[0].clone() {
-                    Expression::NumberLiteral { value, .. } => value,
+                let slot = match &arguments[0] {
+                    Expression::NumberLiteral { value, .. } => value.clone(),
                     _ => panic!("First argument of extendTtl() must be a number literal"),
-                }
-                .to_usize()
-                .expect("Unable to convert var_no to usize");
+                };
+                // The slot is not an index into `variables`: constants have no slot, structs and
+                // arrays can have several, and inherited variables are in another contract.
+                let (contract_no, var_no) = match &args[0] {
+                    ast::Expression::StorageVariable {
+                        contract_no,
+                        var_no,
+                        ..
+                    } => (*contract_no, *var_no),
+                    _ => panic!("First argument of extendTtl() must be a state variable"),
+                };
                 let var = ns.contracts[contract_no].variables.get(var_no).unwrap();
                 let storage_type_usize = match var
                     .storage_type
@@ -1129,7 +1137,7 @@ impl TargetCodegen for SorobanTarget {
                 let slot = Expression::NumberLiteral {
                     loc: *loc,
                     ty: Type::Uint(64),
-                    value: BigInt::from(var_no),
+                    value: slot,
                 };
                 let storage_type = Expression::NumberLiteral {
                     loc: *loc,
