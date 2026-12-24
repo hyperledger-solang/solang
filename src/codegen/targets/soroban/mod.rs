@@ -38,10 +38,17 @@ pub(crate) struct SorobanTarget;
 impl TargetCodegen for SorobanTarget {
     fn validate_contract(&self, contract_no: usize, ns: &mut Namespace) {
         validate_accessor_abi_types(contract_no, ns);
-        if ns.diagnostics.any_errors() {
-            return;
-        }
-        validate_event_abi_types(contract_no, ns);
+        validate_events(ns);
+        // TODO: Soroban event-field validation is intentionally not performed yet.
+        // The previous gate enforced EVM-derived rules (reject indexed structs, the
+        // EVM topic-count limits) that do not match Soroban. The real restrictions
+        // are still being researched — the official `#[contractevent]` guide
+        // (https://developers.stellar.org/docs/build/guides/events/publish) presents
+        // topics as "any value or type" and the host's `contract_event` performs no
+        // topic-type validation, yet the low-level `publish` rustdoc forbids
+        // Vec/Map/contracttype/Bytes>32 topics. Until that discrepancy is resolved
+        // (see events-spec.md §4 P5/P7/P8), emit no event diagnostics rather than
+        // enforce the wrong platform's rules.
     }
 
     fn validate_cfgs(&self, all_cfg: &[ControlFlowGraph], ns: &mut Namespace) {
@@ -751,16 +758,14 @@ impl TargetCodegen for SorobanTarget {
                 let fn_name_symbol =
                     expression(&args[1], cfg, contract_no, func, ns, vartab, opt, self);
 
-                let symbol_string =
-                    if let Expression::BytesLiteral { loc, ty: _, value } = fn_name_symbol {
-                        Expression::BytesLiteral {
-                            loc,
-                            ty: Type::String,
-                            value,
-                        }
-                    } else {
-                        unreachable!()
-                    };
+                // Sema guarantees the function name is a string literal;
+                // mark it compiler-generated so soroban_encode emits a
+                // Symbol rather than a String object.
+                let mut symbol_string = fn_name_symbol;
+                if let Expression::BytesLiteral { loc, ty, .. } = &mut symbol_string {
+                    *loc = pt::Loc::Codegen;
+                    *ty = Type::String;
+                }
                 let encode_func_symbol =
                     soroban_encode(loc, vec![symbol_string], ns, vartab, cfg, false).2[0].clone();
 
@@ -1553,7 +1558,13 @@ pub(crate) fn soroban_storage_incdec(
     let (_, path, storage_type) =
         lower_storage_path(var, cfg, contract_no, func, ns, vartab, opt, target);
 
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    // A path through a mapping must be read with map_get (and a default for a missing key),
+    // exactly like soroban_storage_load does; vec_get on a map handle traps.
+    let handle = if path.idxs.iter().any(|i| matches!(i, Idx::Map { .. })) {
+        path_load_map(&path, ty, &storage_type, cfg, vartab, ns)
+    } else {
+        path_load(&path, &storage_type, cfg, vartab, ns)
+    };
     let old = soroban_storage_decode_arg(handle, cfg, vartab, ns, Some(ty.clone()));
     let old_no = vartab.temp_anonymous(ty);
     cfg.add(
@@ -1639,7 +1650,14 @@ pub(crate) fn soroban_storage_array_length_ast(
 
     let (_, path, storage_type) =
         lower_storage_path(array, cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    // A path through a mapping must be read with map_get (and a default for a missing key),
+    // exactly like soroban_storage_load does; vec_get on a map handle traps.
+    let handle = if path.idxs.iter().any(|i| matches!(i, Idx::Map { .. })) {
+        let array_ty = array.ty().deref_any().clone();
+        path_load_map(&path, &array_ty, &storage_type, cfg, vartab, ns)
+    } else {
+        path_load(&path, &storage_type, cfg, vartab, ns)
+    };
     Some(match len_kind {
         LengthKind::Vec => arrays::soroban_vec_len(&array.loc(), ty, handle, cfg, vartab, ns),
         LengthKind::Bytes => bytes::soroban_obj_length(
@@ -1751,18 +1769,50 @@ pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace
     }
 }
 
-pub(super) fn validate_event_abi_types(contract_no: usize, ns: &mut Namespace) {
-    for event_no in ns.contracts[contract_no].emits_events.clone() {
-        for field in &ns.events[event_no].fields {
-            if let Some(unsupported_type) = unsupported_event_type(&field.ty, ns) {
-                ns.diagnostics.push(Diagnostic::error(
-                    field.ty_loc.unwrap_or(field.loc),
-                    format!(
-                        "type '{unsupported_type}' is not supported as a Soroban event parameter"
-                    ),
-                ));
+/// The event spec (`ScSpecEventV0`) stores the event name as a `Symbol`
+/// (`StringM<32>`) and each field name as a `StringM<30>`. Names that overflow
+/// those limits would panic the XDR encoder in `emit_event_spec_entries`, so
+/// reject them here with a normal compiler error instead.
+pub(super) fn validate_events(ns: &mut Namespace) {
+    // The Symbol limit for an event name.
+    const EVENT_NAME_MAX: usize = 32;
+    // The `StringM<30>` limit for an event field name.
+    const EVENT_FIELD_NAME_MAX: usize = 30;
+
+    let mut diagnostics = Vec::new();
+
+    for event in &ns.events {
+        if event.id.name.len() > EVENT_NAME_MAX {
+            diagnostics.push(Diagnostic::error(
+                event.id.loc,
+                format!(
+                    "Soroban event name '{}' is {} bytes, which exceeds the {}-byte limit",
+                    event.id.name,
+                    event.id.name.len(),
+                    EVENT_NAME_MAX
+                ),
+            ));
+        }
+
+        for field in &event.fields {
+            if let Some(id) = &field.id {
+                if id.name.len() > EVENT_FIELD_NAME_MAX {
+                    diagnostics.push(Diagnostic::error(
+                        id.loc,
+                        format!(
+                            "Soroban event field name '{}' is {} bytes, which exceeds the {}-byte limit",
+                            id.name,
+                            id.name.len(),
+                            EVENT_FIELD_NAME_MAX
+                        ),
+                    ));
+                }
             }
         }
+    }
+
+    for diagnostic in diagnostics {
+        ns.diagnostics.push(diagnostic);
     }
 }
 
@@ -1830,6 +1880,7 @@ fn unsupported_parameter_type(ty: &Type, ns: &Namespace) -> Option<String> {
         Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref()) => {
             Some(format!("{} memory", ty.to_string(ns)))
         }
+        Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
         _ => None,
     }
 }
@@ -1860,13 +1911,6 @@ fn unsupported_accessor_type(ty: &Type, ns: &Namespace) -> Option<String> {
     }
 }
 
-fn unsupported_event_type(ty: &Type, ns: &Namespace) -> Option<String> {
-    match ty {
-        Type::Struct(_) => Some(ty.to_string(ns)),
-        _ => None,
-    }
-}
-
 fn unsupported_return_type(ty: &Type, ns: &Namespace) -> Option<String> {
     match ty {
         Type::Struct(_) => {
@@ -1875,6 +1919,7 @@ fn unsupported_return_type(ty: &Type, ns: &Namespace) -> Option<String> {
         Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref()) => {
             Some(format!("{} memory", ty.to_string(ns)))
         }
+        Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
         _ => None,
     }
 }
@@ -2216,6 +2261,10 @@ pub(crate) fn soroban_default_handle(
             soroban_fixed_array_default_vec(loc, ty, cfg, vartab, ns)
         }
         Type::Mapping(..) => map::soroban_map_new(loc, ty, cfg, vartab),
+        Type::UserType(n) => {
+            let inner = ns.user_types[*n].ty.clone();
+            soroban_as_handle(soroban_default_handle(loc, &inner, cfg, vartab, ns), ty)
+        }
         _ => unreachable!("Type has no default storage value"),
     }
 }

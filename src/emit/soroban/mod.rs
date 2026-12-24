@@ -16,8 +16,9 @@ use inkwell::{
 };
 use soroban_sdk::xdr::{
     Limited, Limits, ScEnvMetaEntry, ScEnvMetaEntryInterfaceVersion, ScSpecEntry,
+    ScSpecEventDataFormat, ScSpecEventParamLocationV0, ScSpecEventParamV0, ScSpecEventV0,
     ScSpecFunctionInputV0, ScSpecFunctionV0, ScSpecTypeDef, ScSpecTypeTuple, ScSpecTypeUdt,
-    ScSpecTypeVec, ScSpecUdtStructFieldV0, ScSpecUdtStructV0, StringM, WriteXdr,
+    ScSpecTypeVec, ScSpecUdtStructFieldV0, ScSpecUdtStructV0, ScSymbol, StringM, WriteXdr,
 };
 
 const SOROBAN_ENV_INTERFACE_VERSION: ScEnvMetaEntryInterfaceVersion =
@@ -343,7 +344,8 @@ impl SorobanTarget {
         let mut export_list = Vec::new();
         Self::declare_externals(&mut bin);
         Self::emit_functions_with_spec(contract, &mut bin, context, contract_no, &mut export_list);
-        Self::emit_struct_spec_entries(context, contract, &mut bin);
+        Self::emit_struct_spec_entries(context, contract, &mut bin, contract_no);
+        Self::emit_event_spec_entries(context, &mut bin, contract_no);
         bin.internalize(export_list.as_slice());
 
         //Self::emit_initializer(&mut binary, ns, contract.constructors(ns).first());
@@ -481,6 +483,7 @@ impl SorobanTarget {
         context: &'a Context,
         contract: &'a ast::Contract,
         bin: &mut Binary<'a>,
+        contract_no: usize,
     ) {
         let ns = bin.ns;
         let mut structs: Vec<usize> = Vec::new();
@@ -493,6 +496,16 @@ impl SorobanTarget {
             }
             for p in cfg.returns.iter() {
                 Self::collect_struct_deps(&p.ty, ns, &mut structs);
+            }
+        }
+
+        // A struct used only in an event (never in a function signature) still
+        // needs a UdtStructV0 entry, otherwise the event spec's `Udt(name)`
+        // reference dangles. Scan this contract's event fields too (mirrors the
+        // per-contract emission in emit_event_spec_entries).
+        for &event_no in ns.contracts[contract_no].emits_events.iter() {
+            for f in ns.events[event_no].fields.iter() {
+                Self::collect_struct_deps(&f.ty, ns, &mut structs);
             }
         }
 
@@ -536,6 +549,75 @@ impl SorobanTarget {
             })
             .write_xdr(&mut spec)
             .unwrap_or_else(|_| panic!("writing struct spec entry for {:?}", decl.id.name));
+            Self::add_custom_section(context, &bin.module, "contractspecv0", spec.inner);
+        }
+    }
+
+    fn emit_event_spec_entries<'a>(context: &'a Context, bin: &mut Binary<'a>, contract_no: usize) {
+        let ns = bin.ns;
+
+        // Only emit the events this contract may actually emit. `emits_events`
+        // is already deduplicated, so overloaded events each get one entry and
+        // events belonging to other contracts in the file are excluded.
+        for &event_no in ns.contracts[contract_no].emits_events.iter() {
+            let event = &ns.events[event_no];
+            let name_str: StringM<32> = event
+                .id
+                .name
+                .as_str()
+                .try_into()
+                .expect("event name length validated in codegen");
+            let name = ScSymbol(name_str);
+
+            // Anonymous events carry no name topic (matching the emitter), so the
+            // prefix is empty; otherwise topic[0] is the event-name Symbol.
+            let prefix_topics: Vec<ScSymbol> = if event.anonymous {
+                Vec::new()
+            } else {
+                vec![name.clone()]
+            };
+
+            let params = event
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let fname =
+                        f.id.as_ref()
+                            .map(|id| id.name.clone())
+                            .unwrap_or_else(|| i.to_string());
+                    let location = if f.indexed {
+                        ScSpecEventParamLocationV0::TopicList
+                    } else {
+                        ScSpecEventParamLocationV0::Data
+                    };
+                    ScSpecEventParamV0 {
+                        doc: StringM::default(),
+                        name: fname
+                            .as_str()
+                            .try_into()
+                            .expect("event field name length validated in codegen"),
+                        type_: Self::type_to_spec(&f.ty, ns),
+                        location,
+                    }
+                })
+                .collect::<Vec<_>>();
+
+            let mut spec = Limited::new(Vec::new(), Limits::none());
+            ScSpecEntry::EventV0(ScSpecEventV0 {
+                doc: StringM::default(),
+                lib: StringM::default(),
+                name,
+                prefix_topics: prefix_topics
+                    .try_into()
+                    .expect("event prefix topics exceed spec limit"),
+                params: params
+                    .try_into()
+                    .expect("event param count exceeds spec limit"),
+                data_format: ScSpecEventDataFormat::Map,
+            })
+            .write_xdr(&mut spec)
+            .unwrap_or_else(|_| panic!("writing event spec entry for {:?}", event.id.name));
             Self::add_custom_section(context, &bin.module, "contractspecv0", spec.inner);
         }
     }
