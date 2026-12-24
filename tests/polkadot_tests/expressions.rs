@@ -1562,6 +1562,60 @@ fn div() {
 }
 
 #[test]
+fn destructure_elements() {
+    let mut runtime = build_solidity(
+        r#"
+        contract c {
+            struct S {
+                int64 a;
+                bytes b;
+            }
+
+            mapping(int => int) m;
+            int[] arr;
+            S s;
+            bytes bs = hex"0102";
+            bytes1 b0;
+            bytes1 b1;
+
+            function storage_elements() public {
+                arr.push(0);
+                arr.push(0);
+                (arr[0], arr[1], m[5]) = (1, 2, 3);
+                assert(arr[0] == 1 && arr[1] == 2 && m[5] == 3);
+
+                (arr[0], arr[1]) = (arr[1], arr[0]);
+                assert(arr[0] == 2 && arr[1] == 1);
+
+                (s.a, s.b) = (4, "abc");
+                bytes memory b = s.b;
+                assert(s.a == 4 && b == "abc");
+            }
+
+            function memory_elements() public {
+                int[2] memory a;
+                (a[0], a[1]) = (1, 2);
+                assert(a[0] == 1 && a[1] == 2);
+
+                (a[0], a[1]) = (a[1], a[0]);
+                assert(a[0] == 2 && a[1] == 1);
+            }
+
+            function storage_bytes_elements() public {
+                (b0, b1) = (bs[1], bs[0]);
+                assert(b0 == 0x02 && b1 == 0x01);
+            }
+        }"#,
+    );
+
+    runtime.constructor(0, Vec::new());
+
+    runtime.function("storage_elements", Vec::new());
+    runtime.function("memory_elements", Vec::new());
+    runtime.function("storage_bytes_elements", Vec::new());
+}
+
+#[test]
 fn destructure() {
     // The minus sign can be a unary negative or subtract.
     let mut runtime = build_solidity(
