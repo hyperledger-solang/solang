@@ -958,6 +958,12 @@ impl SolanaTarget {
 
         let current_block = bin.builder.get_insert_block().unwrap();
 
+        // a user-defined value type is stored like the type it wraps
+        let key_ty = match key_ty {
+            ast::Type::UserType(no) => &bin.ns.user_types[*no].ty,
+            _ => key_ty,
+        };
+
         let lookup = self.sparse_lookup_function(bin, key_ty, value_ty);
 
         bin.builder.position_at_end(current_block);
