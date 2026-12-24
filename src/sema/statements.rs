@@ -680,7 +680,10 @@ fn statement(
         pt::Statement::Return(loc, None) => {
             let no_returns = ns.functions[context.function_no.unwrap()].returns.len();
 
-            if symtable.returns.len() != no_returns {
+            // On Soroban the return values are the result of the function, so they cannot be left out
+            if symtable.returns.len() != no_returns
+                || (ns.target == Target::Soroban && no_returns > 0)
+            {
                 ns.diagnostics.push(Diagnostic::error(
                     *loc,
                     format!("missing return value, {no_returns} return values expected"),
