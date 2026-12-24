@@ -79,6 +79,7 @@ mod struct_nested_abi;
 mod struct_single_field;
 mod struct_whole_rw;
 mod structs;
+mod super_calls;
 mod timelock;
 mod timestamp;
 mod to_xdr;
