@@ -1271,3 +1271,59 @@ fn expression_known_bits() {
     assert!(v.known_bits[0]);
     assert!(v.value[0]);
 }
+
+#[test]
+fn signed_multiply_chain() {
+    use crate::Target;
+    use solang_parser::pt::Loc;
+
+    let ns = Namespace::new(Target::default_polkadot());
+    let loc = Loc::Codegen;
+    let vars: Variables = HashMap::new();
+
+    // an unknown unsigned value of `from` bits, converted to a signed `to` bits type
+    let arg = |from: u16, to: u16| Expression::ZeroExt {
+        loc,
+        ty: Type::Int(to),
+        expr: Box::new(Expression::FunctionArg {
+            loc,
+            ty: Type::Uint(from),
+            arg_no: 0,
+        }),
+    };
+    let multiply = |to: u16, left: Expression, right: Expression| Expression::Multiply {
+        loc,
+        ty: Type::Int(to),
+        overflowing: false,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+
+    // type, the widths of the three factors, and the width of the result if it fits
+    for (to, a, b, c, width) in [
+        (64, 16, 16, 16, Some(48)),
+        (128, 32, 32, 32, Some(96)),
+        (128, 64, 32, 64, None),
+        (256, 64, 64, 64, Some(192)),
+        (256, 128, 64, 128, None),
+    ] {
+        let expr = multiply(to, multiply(to, arg(a, to), arg(b, to)), arg(c, to));
+
+        let res = expression_values(&expr, &vars, &ns);
+
+        assert_eq!(res.len(), 1);
+        let v = res.iter().next().unwrap();
+
+        assert_eq!(v.bits, to as usize);
+
+        if let Some(width) = width {
+            // positive, and nothing is known about the bits which may be set
+            assert_eq!(v.sign(), (true, false));
+            assert!(v.known_bits[..width].not_any());
+            assert!(v.known_bits[width..].all());
+            assert!(v.value[width..].not_any());
+        } else {
+            assert!(v.all_unknown());
+        }
+    }
+}
