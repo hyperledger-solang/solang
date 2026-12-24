@@ -2,6 +2,7 @@
 
 use crate::sema::ast::{Expression, Namespace, RetrieveType, Type};
 use crate::sema::diagnostics::Diagnostics;
+use crate::sema::expression::arithmetic::cast_shift_arg;
 use crate::sema::expression::integers::type_bits_and_sign;
 use crate::sema::expression::resolve_expression::expression;
 use crate::sema::expression::{ExprContext, ResolveTo};
@@ -219,32 +220,12 @@ pub(super) fn assign_expr(
      -> Result<Expression, ()> {
         let set = match expr {
             pt::Expression::AssignShiftLeft(..) | pt::Expression::AssignShiftRight(..) => {
-                let left_length = type_bits_and_sign(ty, loc, true, ns, diagnostics)?;
-                let right_length =
+                let _ = type_bits_and_sign(ty, loc, true, ns, diagnostics)?;
+                let (right_length, _) =
                     type_bits_and_sign(&set_type, &left.loc(), false, ns, diagnostics)?;
 
                 // TODO: does shifting by negative value need compiletime/runtime check?
-                if left_length == right_length {
-                    set
-                } else if right_length < left_length && set_type.is_signed_int(ns) {
-                    Expression::SignExt {
-                        loc: *loc,
-                        to: ty.clone(),
-                        expr: Box::new(set),
-                    }
-                } else if right_length < left_length && !set_type.is_signed_int(ns) {
-                    Expression::ZeroExt {
-                        loc: *loc,
-                        to: ty.clone(),
-                        expr: Box::new(set),
-                    }
-                } else {
-                    Expression::Trunc {
-                        loc: *loc,
-                        to: ty.clone(),
-                        expr: Box::new(set),
-                    }
-                }
+                cast_shift_arg(loc, set, right_length, ty, ns)
             }
             _ => set.cast(&right.loc(), ty, true, ns, diagnostics)?,
         };
