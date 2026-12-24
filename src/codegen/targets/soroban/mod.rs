@@ -9,7 +9,7 @@ pub(crate) mod map;
 pub(crate) mod storage_path;
 
 use self::encoding::{
-    soroban_decode, soroban_decode_arg, soroban_encode, soroban_encode_arg,
+    soroban_decode, soroban_decode_arg, soroban_encode, soroban_encode_arg, soroban_encode_packed,
     soroban_storage_decode_arg, soroban_storage_encode_arg,
 };
 use self::events::SorobanEventEmitter;
@@ -148,8 +148,12 @@ impl TargetCodegen for SorobanTarget {
         cfg: &mut ControlFlowGraph,
         packed: bool,
     ) -> (Expression, Expression) {
+        if packed {
+            return soroban_encode_packed(loc, args, ns, vartab, cfg);
+        }
+
         // Soroban encodes to ScVal handles; soroban_encode returns a 3-tuple, drop the spread.
-        let (buffer, size, _) = soroban_encode(loc, args, ns, vartab, cfg, packed);
+        let (buffer, size, _) = soroban_encode(loc, args, ns, vartab, cfg, false);
         (buffer, size)
     }
 
