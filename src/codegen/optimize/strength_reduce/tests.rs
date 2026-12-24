@@ -27,6 +27,39 @@ fn test_highest_bit() {
 }
 
 #[test]
+fn signed_bounds() {
+    // the bits which are known, their values, and the bounds of an 8 bit value
+    for (known_bits, value, min, max) in [
+        (0b0000_0000, 0b0000_0000, -128, 127),
+        (0b1000_0000, 0b0000_0000, 0, 127),
+        (0b1000_0000, 0b1000_0000, -128, -1),
+        (0b1111_0000, 0b1110_0000, -32, -17),
+        (0b0000_0001, 0b0000_0001, -127, 127),
+        (0b1111_1111, 0b1111_1011, -5, -5),
+        (0b1111_1111, 0b0000_0101, 5, 5),
+    ] {
+        // the bits above the type can be known or unknown
+        for above in [0u8, 0xff] {
+            let mut known = [above; 32];
+            known[0] = known_bits;
+            let mut bits = [0u8; 32];
+            bits[0] = value;
+
+            let v = Value {
+                known_bits: BitArray::new(known),
+                value: BitArray::new(bits),
+                bits: 8,
+            };
+
+            let bound = |b: BitArray<[u8; 32]>| BigInt::from_signed_bytes_le(&b.into_inner());
+
+            assert_eq!(bound(v.get_signed_min_value()), BigInt::from(min));
+            assert_eq!(bound(v.get_signed_max_value()), BigInt::from(max));
+        }
+    }
+}
+
+#[test]
 fn expression_known_bits() {
     use crate::Target;
     use solang_parser::pt::Loc;
@@ -883,7 +916,7 @@ fn expression_known_bits() {
     assert!(res.iter().any(|v| !v.known_bits[0]));
     assert!(res.iter().any(|v| v.known_bits[0] && v.value[0]));
 
-    // true or false
+    // { 0xUNKNOWN, -1 } >= { 3, 0 }: unknown, true or false
     let expr = Expression::MoreEqual {
         loc,
         signed: true,
@@ -901,14 +934,10 @@ fn expression_known_bits() {
 
     let res = expression_values(&expr, &vars, &ns);
 
-    assert_eq!(res.len(), 2);
-    let mut iter = res.iter();
-    let v1 = iter.next().unwrap();
-    let v2 = iter.next().unwrap();
-
-    assert!(v1.known_bits[0]);
-    assert!(v2.known_bits[0]);
-    assert!(v1.value[0] ^ v2.value[0]);
+    assert_eq!(res.len(), 3);
+    assert!(res.iter().any(|v| !v.known_bits[0]));
+    assert!(res.iter().any(|v| v.known_bits[0] && v.value[0]));
+    assert!(res.iter().any(|v| v.known_bits[0] && !v.value[0]));
 
     /////////////
     // test: less
@@ -987,7 +1016,7 @@ fn expression_known_bits() {
     assert!(!v.known_bits[0]);
     assert!(!v.value[0]);
 
-    // should always be false
+    // can be true or false: 0 - 2 < -1, but 2 - 2 is not
     let expr = Expression::Less {
         loc,
         signed: true,
@@ -1008,7 +1037,7 @@ fn expression_known_bits() {
     assert_eq!(res.len(), 1);
     let v = res.iter().next().unwrap();
 
-    assert!(v.known_bits[0]);
+    assert!(!v.known_bits[0]);
     assert!(!v.value[0]);
 
     /////////////

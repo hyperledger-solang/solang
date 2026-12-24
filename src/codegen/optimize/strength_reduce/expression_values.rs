@@ -505,8 +505,8 @@ fn more_values(
             let mut value = BitArray::new([0u8; 32]);
 
             let is_true = if signed {
-                BigInt::from_signed_bytes_le(&l.get_signed_max_value().into_inner())
-                    > BigInt::from_signed_bytes_le(&r.get_signed_min_value().into_inner())
+                BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
+                    > BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
             } else {
                 BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
                     > BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_max_value().into_inner())
@@ -519,8 +519,8 @@ fn more_values(
             } else {
                 // maybe the comparison is always false
                 let is_false = if signed {
-                    BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
-                        <= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
+                    BigInt::from_signed_bytes_le(&l.get_signed_max_value().into_inner())
+                        <= BigInt::from_signed_bytes_le(&r.get_signed_min_value().into_inner())
                 } else {
                     BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
                         <= BigInt::from_bytes_le(
@@ -562,8 +562,8 @@ fn more_equal_values(
             let mut value = BitArray::new([0u8; 32]);
 
             let is_true = if signed {
-                BigInt::from_signed_bytes_le(&l.get_signed_max_value().into_inner())
-                    >= BigInt::from_signed_bytes_le(&r.get_signed_min_value().into_inner())
+                BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
+                    >= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
             } else {
                 BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
                     >= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_max_value().into_inner())
@@ -576,8 +576,8 @@ fn more_equal_values(
             } else {
                 // maybe the comparison is always false
                 let is_false = if signed {
-                    BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
-                        < BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
+                    BigInt::from_signed_bytes_le(&l.get_signed_max_value().into_inner())
+                        < BigInt::from_signed_bytes_le(&r.get_signed_min_value().into_inner())
                 } else {
                     BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
                         < BigInt::from_bytes_le(
@@ -715,12 +715,19 @@ fn less_equal_values(
         .collect()
 }
 
-/// Is there a number which both unsigned values can have, going by their smallest and largest number
-fn unsigned_ranges_overlap(l: &Value, r: &Value) -> bool {
-    BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
-        >= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_min_value().into_inner())
-        && BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
-            <= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_max_value().into_inner())
+/// Is there a number which both values can have, going by their smallest and largest number
+fn ranges_overlap(l: &Value, r: &Value, signed: bool) -> bool {
+    if signed {
+        BigInt::from_signed_bytes_le(&l.get_signed_max_value().into_inner())
+            >= BigInt::from_signed_bytes_le(&r.get_signed_min_value().into_inner())
+            && BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
+                <= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
+    } else {
+        BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
+            >= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_min_value().into_inner())
+            && BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
+                <= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_max_value().into_inner())
+    }
 }
 
 fn equal_values(
@@ -738,14 +745,7 @@ fn equal_values(
             let mut known_bits = BitArray::new([0u8; 32]);
             let mut value = BitArray::new([0u8; 32]);
 
-            let could_be_equal = if left_expr.ty().is_signed_int(ns) {
-                BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
-                    >= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
-                    && BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
-                        <= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
-            } else {
-                unsigned_ranges_overlap(l, r)
-            };
+            let could_be_equal = ranges_overlap(l, r, left_expr.ty().is_signed_int(ns));
 
             if !could_be_equal || l.all_known() && r.all_known() {
                 known_bits.set(0, true);
@@ -776,14 +776,7 @@ fn not_equal_values(
             let mut known_bits = BitArray::new([0u8; 32]);
             let mut value = BitArray::new([0u8; 32]);
 
-            let could_be_equal = if left_expr.ty().is_signed_int(ns) {
-                BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
-                    >= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
-                    && BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
-                        <= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
-            } else {
-                unsigned_ranges_overlap(l, r)
-            };
+            let could_be_equal = ranges_overlap(l, r, left_expr.ty().is_signed_int(ns));
 
             if !could_be_equal || l.all_known() && r.all_known() {
                 known_bits.set(0, true);
