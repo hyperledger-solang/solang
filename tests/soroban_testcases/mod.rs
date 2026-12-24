@@ -61,6 +61,7 @@ mod math;
 mod modifiers;
 mod multiple_returns;
 mod nested_structs;
+mod power;
 mod print;
 mod range_checks;
 mod selectors;

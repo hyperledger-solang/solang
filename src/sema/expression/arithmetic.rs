@@ -2,12 +2,13 @@
 
 use crate::sema::ast::{Expression, Namespace, RetrieveType, StringLocation, Type};
 use crate::sema::diagnostics::Diagnostics;
-use crate::sema::eval::eval_const_rational;
+use crate::sema::eval::{eval_const_rational, eval_constants_in_expression};
 use crate::sema::expression::integers::{coerce, coerce_number, type_bits_and_sign};
 use crate::sema::expression::resolve_expression::expression;
 use crate::sema::expression::{user_defined_operator, ExprContext, ResolveTo};
 use crate::sema::symtable::Symtable;
 use crate::sema::unused_variable::{check_var_usage_expression, used_variable};
+use num_traits::ToPrimitive;
 use solang_parser::diagnostics::Diagnostic;
 use solang_parser::pt;
 use solang_parser::pt::CodeLocation;
@@ -473,64 +474,116 @@ pub(super) fn power(
 ) -> Result<Expression, ()> {
     let mut base = expression(b, context, ns, symtable, diagnostics, resolve_to)?;
 
-    // If we don't know what type the result is going to be, assume
-    // the result is 256 bits
-    if resolve_to == ResolveTo::Unknown {
-        if base.ty().is_signed_int(ns) {
-            base = expression(
-                b,
-                context,
-                ns,
-                symtable,
-                diagnostics,
-                ResolveTo::Type(&Type::Int(256)),
-            )?;
+    // The type of a literal base depends on where the result is used. If that is not known, or if
+    // the literal would get the smallest type it fits in, assume the result is 256 bits.
+    if is_literal_expression(b)
+        && (resolve_to == ResolveTo::Unknown
+            || resolve_to == ResolveTo::Integer && !is_literal_expression(e))
+    {
+        let ty = if base.ty().is_signed_int(ns) {
+            Type::Int(256)
         } else {
-            base = expression(
-                b,
-                context,
-                ns,
-                symtable,
-                diagnostics,
-                ResolveTo::Type(&Type::Uint(256)),
-            )?;
+            Type::Uint(256)
         };
+
+        base = expression(b, context, ns, symtable, diagnostics, ResolveTo::Type(&ty))?;
     }
 
-    let exp = expression(e, context, ns, symtable, diagnostics, resolve_to)?;
+    // The exponent has its own type, which does not affect the type of the result
+    let exp = if is_literal_expression(e) {
+        literal_exponent(e, context, ns, symtable, diagnostics)?
+    } else {
+        expression(e, context, ns, symtable, diagnostics, ResolveTo::Unknown)?
+    };
 
     check_var_usage_expression(ns, &base, &exp, symtable);
 
-    let base_type = base.ty();
-    let exp_type = exp.ty();
+    let (base_bits, base_signed) =
+        type_bits_and_sign(&base.ty(), &b.loc(), false, ns, diagnostics)?;
+    let (exp_bits, exp_signed) = type_bits_and_sign(&exp.ty(), &e.loc(), false, ns, diagnostics)?;
 
-    // solc-0.5.13 does not allow either base or exp to be signed
-    if base_type.is_signed_int(ns) || exp_type.is_signed_int(ns) {
+    if exp_signed {
         diagnostics.push(Diagnostic::error(
             *loc,
-            "exponation (**) is not allowed with signed types".to_string(),
+            "exponation (**) is not allowed with a signed exponent".to_string(),
         ));
         return Err(());
     }
 
-    let ty = coerce_number(
-        &base_type,
-        &b.loc(),
-        &exp_type,
-        &e.loc(),
-        false,
-        false,
-        ns,
-        diagnostics,
-    )?;
+    // As in solc 0.7 and later, the type of the result is the type of the base
+    let ty = if base_signed {
+        Type::Int(base_bits)
+    } else {
+        Type::Uint(base_bits)
+    };
+    let exp_ty = Type::Uint(exp_bits);
 
     Ok(Expression::Power {
         loc: *loc,
         ty: ty.clone(),
         unchecked: context.unchecked,
         base: Box::new(base.cast(&b.loc(), &ty, true, ns, diagnostics)?),
-        exp: Box::new(exp.cast(&e.loc(), &ty, true, ns, diagnostics)?),
+        exp: Box::new(exp.cast(&e.loc(), &exp_ty, true, ns, diagnostics)?),
     })
+}
+
+/// Resolve an exponent with only number literals. The type has to fit the value of the whole
+/// expression: `100 + 200` does not fit into the type of its operands.
+fn literal_exponent(
+    e: &pt::Expression,
+    context: &mut ExprContext,
+    ns: &mut Namespace,
+    symtable: &mut Symtable,
+    diagnostics: &mut Diagnostics,
+) -> Result<Expression, ()> {
+    let ty = Type::Uint(256);
+    let exp = expression(e, context, ns, symtable, diagnostics, ResolveTo::Type(&ty))?;
+
+    // A divide by zero is reported when the statement is checked for overflows
+    let (Some(Expression::NumberLiteral { value, .. }), _) =
+        eval_constants_in_expression(&exp, &mut Diagnostics::default())
+    else {
+        return Ok(exp);
+    };
+
+    // A negative exponent is also reported when the statement is checked for overflows
+    let bits = match value.to_u16() {
+        Some(0..=255) => 8,
+        Some(_) => 16,
+        None => return Ok(exp),
+    };
+
+    Ok(Expression::NumberLiteral {
+        loc: e.loc(),
+        ty: Type::Uint(bits),
+        value,
+    })
+}
+
+/// Is this a number literal, or an expression with only number literals
+fn is_literal_expression(expr: &pt::Expression) -> bool {
+    match expr {
+        pt::Expression::NumberLiteral(..)
+        | pt::Expression::HexNumberLiteral(..)
+        | pt::Expression::RationalNumberLiteral(..) => true,
+        pt::Expression::Parenthesis(_, e)
+        | pt::Expression::Negate(_, e)
+        | pt::Expression::BitwiseNot(_, e) => is_literal_expression(e),
+        pt::Expression::Add(_, l, r)
+        | pt::Expression::Subtract(_, l, r)
+        | pt::Expression::Multiply(_, l, r)
+        | pt::Expression::Divide(_, l, r)
+        | pt::Expression::Modulo(_, l, r)
+        | pt::Expression::Power(_, l, r)
+        | pt::Expression::ShiftLeft(_, l, r)
+        | pt::Expression::ShiftRight(_, l, r)
+        | pt::Expression::BitwiseAnd(_, l, r)
+        | pt::Expression::BitwiseOr(_, l, r)
+        | pt::Expression::BitwiseXor(_, l, r) => {
+            is_literal_expression(l) && is_literal_expression(r)
+        }
+        _ => false,
+    }
 }
 
 /// Test for equality; first check string equality, then integer equality

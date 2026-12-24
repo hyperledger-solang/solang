@@ -1030,12 +1030,14 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
             let right = expression(target, bin, r, vartab, function);
 
             let bits = left.into_int_value().get_type().get_bit_width();
+            let exp_bits = right.into_int_value().get_type().get_bit_width();
             let o = bin.build_alloca(function, left.get_type(), "");
             let f = power(
                 target,
                 bin,
                 *overflowing,
                 bits,
+                exp_bits,
                 res_ty.is_signed_int(bin.ns),
                 o,
                 *loc,
