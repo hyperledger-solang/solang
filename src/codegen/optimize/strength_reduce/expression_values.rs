@@ -508,8 +508,8 @@ fn more_values(
                 BigInt::from_signed_bytes_le(&l.get_signed_max_value().into_inner())
                     > BigInt::from_signed_bytes_le(&r.get_signed_min_value().into_inner())
             } else {
-                BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
-                    > BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_min_value().into_inner())
+                BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
+                    > BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_max_value().into_inner())
             };
 
             if is_true {
@@ -522,10 +522,10 @@ fn more_values(
                     BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
                         <= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
                 } else {
-                    BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
+                    BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
                         <= BigInt::from_bytes_le(
                             Sign::Plus,
-                            &r.get_unsigned_max_value().into_inner(),
+                            &r.get_unsigned_min_value().into_inner(),
                         )
                 };
 
@@ -565,8 +565,8 @@ fn more_equal_values(
                 BigInt::from_signed_bytes_le(&l.get_signed_max_value().into_inner())
                     >= BigInt::from_signed_bytes_le(&r.get_signed_min_value().into_inner())
             } else {
-                BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
-                    >= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_min_value().into_inner())
+                BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
+                    >= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_max_value().into_inner())
             };
 
             if is_true {
@@ -579,10 +579,10 @@ fn more_equal_values(
                     BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
                         < BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
                 } else {
-                    BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
+                    BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
                         < BigInt::from_bytes_le(
                             Sign::Plus,
-                            &r.get_unsigned_max_value().into_inner(),
+                            &r.get_unsigned_min_value().into_inner(),
                         )
                 };
 
@@ -715,6 +715,14 @@ fn less_equal_values(
         .collect()
 }
 
+/// Is there a number which both unsigned values can have, going by their smallest and largest number
+fn unsigned_ranges_overlap(l: &Value, r: &Value) -> bool {
+    BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_max_value().into_inner())
+        >= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_min_value().into_inner())
+        && BigInt::from_bytes_le(Sign::Plus, &l.get_unsigned_min_value().into_inner())
+            <= BigInt::from_bytes_le(Sign::Plus, &r.get_unsigned_max_value().into_inner())
+}
+
 fn equal_values(
     left_expr: &Expression,
     right_expr: &Expression,
@@ -736,10 +744,7 @@ fn equal_values(
                     && BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
                         <= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
             } else {
-                BigInt::from_signed_bytes_le(&l.get_unsigned_min_value().into_inner())
-                    >= BigInt::from_signed_bytes_le(&r.get_unsigned_max_value().into_inner())
-                    && BigInt::from_signed_bytes_le(&l.get_unsigned_min_value().into_inner())
-                        <= BigInt::from_signed_bytes_le(&r.get_unsigned_max_value().into_inner())
+                unsigned_ranges_overlap(l, r)
             };
 
             if !could_be_equal || l.all_known() && r.all_known() {
@@ -777,10 +782,7 @@ fn not_equal_values(
                     && BigInt::from_signed_bytes_le(&l.get_signed_min_value().into_inner())
                         <= BigInt::from_signed_bytes_le(&r.get_signed_max_value().into_inner())
             } else {
-                BigInt::from_signed_bytes_le(&l.get_unsigned_min_value().into_inner())
-                    >= BigInt::from_signed_bytes_le(&r.get_unsigned_max_value().into_inner())
-                    && BigInt::from_signed_bytes_le(&l.get_unsigned_min_value().into_inner())
-                        <= BigInt::from_signed_bytes_le(&r.get_unsigned_max_value().into_inner())
+                unsigned_ranges_overlap(l, r)
             };
 
             if !could_be_equal || l.all_known() && r.all_known() {
