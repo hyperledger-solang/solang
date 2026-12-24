@@ -151,7 +151,7 @@ fn auth_as_curr_contract_chained_call_is_rejected() {
     let ns = compile_target(
         r#"contract Test {
             function call_b(address c) public returns (uint64) {
-                auth.authAsCurrContract(c)(c);
+                auth.authAsCurrContract(c, "get_num", c)(c);
                 return 1;
             }
         }"#,
@@ -162,4 +162,55 @@ fn auth_as_curr_contract_chained_call_is_rejected() {
         .diagnostics
         .iter()
         .any(|diagnostic| diagnostic.message == "expression is not a function"));
+}
+
+#[test]
+fn auth_as_curr_contract_rejects_non_literal_fn_name() {
+    use solang::codegen::Options;
+    use solang::file_resolver::FileResolver;
+    use solang::{compile, Target};
+    use solang_parser::diagnostics::Level;
+    use std::ffi::OsStr;
+
+    // The function name becomes a Soroban Symbol in the auth context, so a
+    // runtime string cannot be accepted; this used to crash the compiler
+    // in codegen instead of producing a diagnostic.
+    let src = r#"contract C {
+        function f(address c, string memory name, address addr) public {
+            auth.authAsCurrContract(c, name, addr);
+        }
+    }"#;
+
+    let tmp_file = OsStr::new("test.sol");
+    let mut cache = FileResolver::default();
+    cache.set_file_contents(tmp_file.to_str().unwrap(), src.to_string());
+
+    let (_, ns) = compile(
+        tmp_file,
+        &mut cache,
+        Target::Soroban,
+        &Options {
+            opt_level: inkwell::OptimizationLevel::Default.into(),
+            log_runtime_errors: true,
+            log_prints: true,
+            #[cfg(feature = "wasm_opt")]
+            wasm_opt: Some(contract_build::OptimizationPasses::Z),
+            soroban_version: None,
+            ..Default::default()
+        },
+        vec!["unknown".to_string()],
+        "0.0.1",
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        errors,
+        vec!["authAsCurrContract function name must be a string literal"]
+    );
 }
