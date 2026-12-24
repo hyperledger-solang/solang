@@ -368,6 +368,10 @@ pub(crate) fn statement(
 
             cfg.set_basic_block(cond);
 
+            // The condition is evaluated on every iteration, so the variables it modifies need
+            // phi nodes too, e.g. `while (n-- > 0)`
+            vartab.new_dirty_tracker();
+
             let cond_expr = expression(
                 cond_expr,
                 cfg,
@@ -390,7 +394,6 @@ pub(crate) fn statement(
 
             cfg.set_basic_block(body);
 
-            vartab.new_dirty_tracker();
             loops.enter_scope(end, cond);
 
             let mut body_reachable = true;
@@ -546,6 +549,10 @@ pub(crate) fn statement(
 
             cfg.set_basic_block(cond_block);
 
+            // The condition is evaluated on every iteration, so the variables it modifies need
+            // phi nodes too, e.g. `for (; i++ < n;)`
+            vartab.new_dirty_tracker();
+
             let cond_expr = expression(
                 cond_expr,
                 cfg,
@@ -570,8 +577,6 @@ pub(crate) fn statement(
 
             // continue goes to next
             loops.enter_scope(end_block, next_block);
-
-            vartab.new_dirty_tracker();
 
             let mut body_reachable = true;
 
