@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::build_solidity;
+use crate::{build_solidity, AUTH_TOKEN};
 use soroban_sdk::{
     symbol_short,
-    testutils::{AuthorizedFunction, AuthorizedInvocation},
+    testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, MockAuth, MockAuthInvoke},
     Address, IntoVal, Val,
 };
 
@@ -194,4 +194,67 @@ fn auth_as_curr_contract_rejects_non_literal_fn_name() {
         errors,
         vec!["authAsCurrContract function name must be a string literal"]
     );
+}
+
+/// The signer authorizes a function of `payer` and, below it, the `transfer` that it makes. The
+/// host matches this tree with the actual calls, so `transfer` must have the symbol a wallet signs.
+#[test]
+fn nested_call_matches_signed_authorization() {
+    let mut runtime = build_solidity(
+        r#"interface IToken {
+    function transfer(address from, address to, int128 amount) external;
+}
+
+contract payer {
+    function by_name(address token, address from, address to, int128 amount) public {
+        from.requireAuth();
+        token.call(abi.encode("transfer", from, to, amount));
+    }
+
+    function by_encode_call(address token, address from, address to, int128 amount) public {
+        from.requireAuth();
+        token.call(abi.encodeCall(IToken.transfer, (from, to, amount)));
+    }
+
+    function by_interface(address token, address from, address to, int128 amount) public {
+        from.requireAuth();
+        IToken(token).transfer(from, to, amount);
+    }
+}"#,
+        |_| {},
+    );
+    let token = runtime.deploy_contract(AUTH_TOKEN);
+    let payer = runtime.contracts[0].clone();
+    let env = &runtime.env;
+    let from = Address::generate(env);
+    let to = Address::generate(env);
+
+    for fn_name in ["by_name", "by_encode_call", "by_interface"] {
+        let transfer = MockAuthInvoke {
+            contract: &token,
+            fn_name: "transfer",
+            args: (from.clone(), to.clone(), 40_i128).into_val(env),
+            sub_invokes: &[],
+        };
+        env.mock_auths(&[MockAuth {
+            address: &from,
+            invoke: &MockAuthInvoke {
+                contract: &payer,
+                fn_name,
+                args: (token.clone(), from.clone(), to.clone(), 40_i128).into_val(env),
+                sub_invokes: &[transfer],
+            },
+        }]);
+
+        runtime.invoke_contract(
+            &payer,
+            fn_name,
+            vec![
+                token.into_val(env),
+                from.into_val(env),
+                to.into_val(env),
+                40_i128.into_val(env),
+            ],
+        );
+    }
 }
