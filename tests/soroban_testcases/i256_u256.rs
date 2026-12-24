@@ -659,6 +659,53 @@ fn u256_storage() {
 }
 
 #[test]
+fn u256_storage_div_mod_above_u64() {
+    let runtime = build_solidity(
+        r#"contract math {
+        uint256 stored;
+        mapping(uint32 => uint256) balances;
+
+        function set(uint256 val) public {
+            stored = val;
+            balances[1] = val;
+        }
+
+        function third() public view returns (uint256) {
+            return stored / 3;
+        }
+
+        function percent() public view returns (uint256) {
+            return balances[1] / 100;
+        }
+
+        function mod7() public view returns (uint256) {
+            return balances[1] % 7;
+        }
+       }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let u256 = |n: u128| U256::from_u128(addr.env(), n);
+
+    for val in [200, u64::MAX as u128, 6 * 10u128.pow(19), u128::MAX] {
+        runtime.invoke_contract(addr, "set", vec![u256(val).into_val(addr.env())]);
+
+        for (name, expected) in [
+            ("third", val / 3),
+            ("percent", val / 100),
+            ("mod7", val % 7),
+        ] {
+            let res = runtime.invoke_contract(addr, name, vec![]);
+            assert_eq!(
+                U256::from_val(addr.env(), &res),
+                u256(expected),
+                "{name} {val}"
+            );
+        }
+    }
+}
+
+#[test]
 fn i256_abi_edge_cases() {
     let runtime = build_solidity(
         r#"contract math {
