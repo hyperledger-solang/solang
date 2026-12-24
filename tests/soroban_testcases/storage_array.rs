@@ -1,3 +1,5 @@
+use crate::SorobanEnv;
+use soroban_sdk::FromVal;
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::build_solidity;
@@ -315,4 +317,50 @@ fn storage_nested_array_ops_test() {
     assert!(u(36).shallow_eq(&call!("get_pair", 1, 0)));
     assert!(u(1).shallow_eq(&call!("prow_len", 0)));
     assert!(u(1).shallow_eq(&call!("prow_len", 1)));
+}
+
+fn assert_reverts(r: &SorobanEnv, a: &soroban_sdk::Address, f: &str, args: Vec<Val>) {
+    let mut sa = soroban_sdk::vec![&r.env];
+    for x in args {
+        sa.push_back(x);
+    }
+    let res = r
+        .env
+        .try_invoke_contract::<Val, Val>(a, &soroban_sdk::Symbol::new(&r.env, f), sa);
+    assert!(res.is_err(), "{f} succeeded: {res:?}");
+}
+
+#[test]
+fn storage_array_oob_index_above_u32_reverts() {
+    let rt = build_solidity(
+        r#"contract C {
+            uint64[] persistent arr;
+            function setup() public { arr.push(99); }
+            function read_u64(uint64 i) public view returns (uint64) { return arr[i]; }
+            function write_u64(uint64 i, uint64 v) public { arr[i] = v; }
+            function read_u256(uint256 i) public view returns (uint64) { return arr[i]; }
+            function write_u256(uint256 i, uint64 v) public { arr[i] = v; }
+        }"#,
+        |_| {},
+    );
+    let a = rt.contracts.last().unwrap();
+    rt.invoke_contract(a, "setup", vec![]);
+    let o64: u64 = 1u64 << 32;
+    let o256 = soroban_sdk::U256::from_u128(&rt.env, 1u128 << 64);
+    assert_reverts(&rt, a, "read_u64", vec![o64.into_val(&rt.env)]);
+    assert_reverts(
+        &rt,
+        a,
+        "write_u64",
+        vec![o64.into_val(&rt.env), 777u64.into_val(&rt.env)],
+    );
+    assert_reverts(&rt, a, "read_u256", vec![o256.clone().into_val(&rt.env)]);
+    assert_reverts(
+        &rt,
+        a,
+        "write_u256",
+        vec![o256.into_val(&rt.env), 777u64.into_val(&rt.env)],
+    );
+    let r0 = rt.invoke_contract(a, "read_u64", vec![0u64.into_val(&rt.env)]);
+    assert_eq!(u64::from_val(&rt.env, &r0), 99);
 }
