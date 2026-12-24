@@ -2823,6 +2823,13 @@ fn runtime_cast<'a>(
         // no conversion needed
         (from, to) if from == to => val,
 
+        // A user-defined value type has the same representation as the type it wraps, so
+        // convert from or to that type instead.
+        (Type::UserType(no), _) => runtime_cast(bin, function, &bin.ns.user_types[*no].ty, to, val),
+        (_, Type::UserType(no)) => {
+            runtime_cast(bin, function, from, &bin.ns.user_types[*no].ty, val)
+        }
+
         (Type::Address(_) | Type::Contract(_), Type::Address(_) | Type::Contract(_)) => val,
         (
             Type::ExternalFunction { .. } | Type::Struct(StructType::ExternalFunction),
@@ -2833,7 +2840,6 @@ fn runtime_cast<'a>(
             | Type::Int(_)
             | Type::Value
             | Type::Bytes(_)
-            | Type::UserType(_)
             | Type::Enum(_)
             | Type::FunctionSelector,
             Type::Uint(_)
@@ -2841,7 +2847,6 @@ fn runtime_cast<'a>(
             | Type::Value
             | Type::Bytes(_)
             | Type::Enum(_)
-            | Type::UserType(_)
             | Type::FunctionSelector,
         ) => {
             assert_eq!(from.bytes(bin.ns), to.bytes(bin.ns),);
