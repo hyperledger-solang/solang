@@ -367,18 +367,29 @@ pub(crate) fn path_load_map(
     let merge = cfg.new_basic_block("map_read_merge".to_string());
 
     let mut cur = load_root(&ploc, loc.root_key.clone(), storage_type, cfg, vartab);
-    for idx in &loc.idxs {
+    let mut missing_blocks = Vec::new();
+    for (no, idx) in loc.idxs.iter().enumerate() {
         let idx_val = encode_index(&ploc, idx, cfg, vartab, ns);
         match idx {
-            Idx::Map { .. } => {
+            Idx::Map { val_ty, .. } => {
                 let has = map_has(&ploc, cur.clone(), idx_val.clone(), cfg, vartab);
                 let hit = cfg.new_basic_block("map_read_hit".to_string());
+                // The value of a missing entry is the default value, but an index into an array
+                // in that value must still be checked.
+                let rest = &loc.idxs[no + 1..];
+                let missing = if rest.iter().any(|idx| matches!(idx, Idx::Array(_))) {
+                    let block = cfg.new_basic_block("map_read_missing".to_string());
+                    missing_blocks.push((block, val_ty.as_ref().clone(), rest));
+                    block
+                } else {
+                    absent
+                };
                 cfg.add(
                     vartab,
                     Instr::BranchCond {
                         cond: is_true(has),
                         true_block: hit,
-                        false_block: absent,
+                        false_block: missing,
                     },
                 );
                 cfg.set_basic_block(hit);
@@ -399,6 +410,11 @@ pub(crate) fn path_load_map(
     );
     cfg.add(vartab, Instr::Branch { block: merge });
 
+    for (block, val_ty, rest) in missing_blocks {
+        cfg.set_basic_block(block);
+        check_default_value_path(val_ty, rest, absent, cfg, vartab, ns);
+    }
+
     cfg.set_basic_block(absent);
     let def = soroban_default_handle(&ploc, value_ty, cfg, vartab, ns);
     cfg.add(
@@ -414,6 +430,59 @@ pub(crate) fn path_load_map(
     cfg.set_basic_block(merge);
     cfg.set_phis(merge, vartab.pop_dirty_tracker());
     result
+}
+
+/// Follow `idxs` into the default value of `ty`, without creating that value. An index into a
+/// dynamic array, which is empty, or past the end of a fixed-length array fails. If there is no
+/// such index, branch to `done`.
+fn check_default_value_path(
+    mut ty: Type,
+    idxs: &[Idx],
+    done: usize,
+    cfg: &mut ControlFlowGraph,
+    vartab: &mut Vartable,
+    ns: &Namespace,
+) {
+    for idx in idxs {
+        ty = match idx {
+            Idx::Map { val_ty, .. } => val_ty.as_ref().clone(),
+            Idx::Field(field_no) => match &ty {
+                Type::Struct(struct_ty) => struct_ty.definition(ns).fields[*field_no].ty.clone(),
+                _ => unreachable!("struct member of a type which is not a struct"),
+            },
+            Idx::Array(index) => {
+                let Some(length) = ty.array_length() else {
+                    cfg.add(vartab, Instr::AssertFailure { encoded_args: None });
+                    return;
+                };
+                let in_bounds = cfg.new_basic_block("default_array_in_bounds".to_string());
+                let out_of_bounds = cfg.new_basic_block("default_array_out_of_bounds".to_string());
+                cfg.add(
+                    vartab,
+                    Instr::BranchCond {
+                        cond: Expression::Less {
+                            loc: pt::Loc::Codegen,
+                            signed: false,
+                            left: index.clone(),
+                            right: Box::new(Expression::NumberLiteral {
+                                loc: pt::Loc::Codegen,
+                                ty: index.ty(),
+                                value: length.clone(),
+                            }),
+                        },
+                        true_block: in_bounds,
+                        false_block: out_of_bounds,
+                    },
+                );
+                cfg.set_basic_block(out_of_bounds);
+                cfg.add(vartab, Instr::AssertFailure { encoded_args: None });
+                cfg.set_basic_block(in_bounds);
+                ty.array_elem()
+            }
+        };
+    }
+
+    cfg.add(vartab, Instr::Branch { block: done });
 }
 
 pub(crate) fn path_store(
