@@ -74,13 +74,41 @@ pub(crate) fn soroban_bytes_pop(
         "bytes_pop",
         HostFunctions::BytesPop,
         &Type::Uint(64),
-        vec![handle],
+        vec![handle.clone()],
         cfg,
         vartab,
     );
-    path_store(&path, new_handle, &storage_type, cfg, vartab, ns);
-    Expression::Undefined {
-        ty: return_ty.clone(),
+    path_store(&path, new_handle.clone(), &storage_type, cfg, vartab, ns);
+
+    if matches!(return_ty, Type::Void) {
+        return Expression::Undefined {
+            ty: return_ty.clone(),
+        };
+    }
+
+    let last_idx = soroban_host_call(
+        loc,
+        "bytes_pop_idx",
+        HostFunctions::BytesLen,
+        &Type::Uint(64),
+        vec![new_handle],
+        cfg,
+        vartab,
+    );
+    let raw = soroban_host_call(
+        loc,
+        "bytes_pop_elem",
+        HostFunctions::BytesGet,
+        &Type::Uint(64),
+        vec![handle, last_idx],
+        cfg,
+        vartab,
+    );
+    let byte_u32 = soroban_decode_arg(raw, cfg, vartab, ns, Some(Type::Uint(32)));
+    Expression::Trunc {
+        loc: *loc,
+        ty: return_ty.deref_any().clone(),
+        expr: Box::new(byte_u32),
     }
 }
 

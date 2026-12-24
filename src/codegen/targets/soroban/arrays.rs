@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::encoding::{soroban_decode_arg, soroban_storage_encode_arg};
+use super::encoding::{soroban_decode_arg, soroban_storage_decode_arg, soroban_storage_encode_arg};
 use super::storage_path::{lower_storage_path, path_load, path_store};
 use super::{load_raw_handle, soroban_host_call, soroban_vec_handle_ty};
 use crate::codegen::cfg::ControlFlowGraph;
@@ -100,12 +100,34 @@ pub(crate) fn soroban_storage_pop(
     let (_, path, storage_type) =
         lower_storage_path(base, cfg, contract_no, func, ns, vartab, opt, target);
     let old_vec_obj = path_load(&path, &storage_type, cfg, vartab, ns);
-    let new_vec_var = soroban_vec_pop_back(loc, old_vec_obj, &vec_ty, cfg, vartab);
-    path_store(&path, new_vec_var, &storage_type, cfg, vartab, ns);
+    let new_vec_var = soroban_vec_pop_back(loc, old_vec_obj.clone(), &vec_ty, cfg, vartab);
+    path_store(&path, new_vec_var.clone(), &storage_type, cfg, vartab, ns);
 
-    Expression::Undefined {
-        ty: return_ty.clone(),
+    if matches!(return_ty, Type::Void) {
+        return Expression::Undefined {
+            ty: return_ty.clone(),
+        };
     }
+
+    let last_idx = soroban_host_call(
+        loc,
+        "pop_idx",
+        HostFunctions::VecLen,
+        &Type::Uint(64),
+        vec![new_vec_var],
+        cfg,
+        vartab,
+    );
+    let raw_elem = soroban_host_call(
+        loc,
+        "pop_elem",
+        HostFunctions::VecGet,
+        &Type::Uint(64),
+        vec![old_vec_obj, last_idx],
+        cfg,
+        vartab,
+    );
+    soroban_storage_decode_arg(raw_elem, cfg, vartab, ns, Some(return_ty.clone()))
 }
 
 pub(crate) fn soroban_storage_array_length(
