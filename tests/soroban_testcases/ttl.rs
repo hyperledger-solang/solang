@@ -3,6 +3,7 @@
 use crate::build_solidity;
 use soroban_sdk::testutils::storage::{Instance, Persistent, Temporary};
 use soroban_sdk::testutils::Ledger;
+use soroban_sdk::TryFromVal;
 
 #[test]
 fn ttl_basic_persistent() {
@@ -338,6 +339,94 @@ fn ttl_combined() {
         assert_eq!(runtime.env.storage().instance().get_ttl(), 5000); // Threshold not met, remains the same
         assert_eq!(runtime.env.storage().temporary().get_ttl(&tkey), 7000);
     });
+}
+
+/// Runs `extend_ttl` and returns the TTL of the persistent entry with this value, before and after.
+fn persistent_ttl(src: &str, value: u64) -> (u32, u32) {
+    let runtime = build_solidity(src, |env| {
+        env.env.ledger().with_mut(|li| {
+            li.sequence_number = 100_000;
+            li.min_persistent_entry_ttl = 500;
+            li.min_temp_entry_ttl = 100;
+        });
+    });
+    let addr = runtime.contracts.last().unwrap();
+
+    let ttl = || {
+        runtime.env.as_contract(addr, || {
+            let storage = runtime.env.storage().persistent();
+            let (key, _) = storage
+                .all()
+                .iter()
+                .find(|(_, val)| u64::try_from_val(&runtime.env, val).ok() == Some(value))
+                .expect("no persistent entry with this value");
+            storage.get_ttl(&key)
+        })
+    };
+
+    let before = ttl();
+    runtime.invoke_contract(addr, "extend_ttl", vec![]);
+    (before, ttl())
+}
+
+#[test]
+fn ttl_variable_after_constant() {
+    let ttl = persistent_ttl(
+        r#"contract counter {
+            uint64 constant STEP = 5;
+            uint64 temporary session = 7;
+            uint64 persistent count = 11;
+
+            function extend_ttl() public view returns (int64) {
+                return count.extendTtl(1000, 5000);
+            }
+        }"#,
+        11,
+    );
+    assert_eq!(ttl, (499, 5000));
+}
+
+#[test]
+fn ttl_variable_after_struct() {
+    let ttl = persistent_ttl(
+        r#"contract counter {
+            struct Limits {
+                uint64 low;
+                uint64 high;
+            }
+
+            Limits persistent limits;
+            uint64 persistent count = 11;
+
+            function extend_ttl() public view returns (int64) {
+                return count.extendTtl(1000, 5000);
+            }
+        }"#,
+        11,
+    );
+    assert_eq!(ttl, (499, 5000));
+}
+
+#[test]
+fn ttl_variable_with_base_contract() {
+    // One variable of the contract itself and one of its base contract
+    for (variable, value) in [("count", 11), ("total", 12)] {
+        let src = format!(
+            r#"abstract contract base {{
+                uint64 temporary session = 7;
+                uint64 persistent total = 12;
+            }}
+
+            contract counter is base {{
+                uint64 persistent count = 11;
+
+                function extend_ttl() public view returns (int64) {{
+                    return {variable}.extendTtl(1000, 5000);
+                }}
+            }}"#
+        );
+        assert_eq!(persistent_ttl(&src, value), (499, 5000), "{variable}");
+    }
 }
 
 #[test]
