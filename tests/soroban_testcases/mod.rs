@@ -18,6 +18,7 @@ mod bytes_pass;
 mod checked_narrow_sdiv;
 mod composite_arrays;
 mod composite_bytes;
+mod constant_folding_unchecked;
 mod constructor;
 mod contract_types;
 mod cross_contract_calls;
