@@ -13,6 +13,7 @@ mod auth;
 mod auth_context;
 mod block_number;
 mod bls12_381_hash_to_g2;
+mod bytes1_uint8;
 mod bytes_fail;
 mod bytes_pass;
 mod checked_narrow_sdiv;

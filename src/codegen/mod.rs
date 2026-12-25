@@ -1202,7 +1202,11 @@ impl Expression {
                 }
             }
 
-            (Type::Bytes(1), Type::Uint(8)) | (Type::Uint(8), Type::Bytes(1)) => self.clone(),
+            (Type::Bytes(1), Type::Uint(8)) | (Type::Uint(8), Type::Bytes(1)) => Expression::Cast {
+                loc: self.loc(),
+                ty: to.clone(),
+                expr: Box::new(self.clone()),
+            },
 
             (Type::Uint(from_len), Type::Uint(to_len))
             | (Type::Uint(from_len), Type::Int(to_len)) => match from_len.cmp(to_len) {
