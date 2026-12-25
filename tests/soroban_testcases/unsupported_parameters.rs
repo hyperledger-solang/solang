@@ -170,3 +170,49 @@ fn event_field_name_over_30_chars_is_rejected() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn more_than_twelve_returns_are_rejected() {
+    let ns = compile_soroban(
+        r#"contract test {
+    function f() public pure returns (
+        uint64, uint64, uint64, uint64, uint64, uint64, uint64,
+        uint64, uint64, uint64, uint64, uint64, uint64
+    ) {
+        return (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13);
+    }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors.iter().any(|diagnostic| diagnostic.message
+        == "Soroban external functions can return at most 12 values, but 'f' returns 13"));
+}
+
+#[test]
+fn twelve_returns_are_accepted() {
+    let ns = compile_soroban(
+        r#"contract test {
+    function f() public pure returns (
+        uint64, uint64, uint64, uint64, uint64, uint64,
+        uint64, uint64, uint64, uint64, uint64, uint64
+    ) {
+        return (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+    }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+
+    assert!(errors.is_empty(), "{errors:?}");
+}

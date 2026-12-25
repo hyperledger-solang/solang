@@ -1826,6 +1826,28 @@ pub(super) fn validate_abi_types(all_cfg: &[ControlFlowGraph], ns: &mut Namespac
             continue;
         }
 
+        // The contract spec describes several return values as one tuple, and
+        // ScSpecTypeTuple holds at most 12 of them. Reject more here, where the
+        // source location is known, instead of panicking in emit
+        // (outputs_to_spec in src/emit/soroban/mod.rs).
+        if cfg.returns.len() > 12 {
+            let (loc, name) = match cfg.function_no {
+                ASTFunction::SolidityFunction(function_no) => (
+                    ns.functions[function_no].loc_prototype,
+                    ns.functions[function_no].id.name.clone(),
+                ),
+                _ => (pt::Loc::Codegen, cfg.name.clone()),
+            };
+            ns.diagnostics.push(Diagnostic::error(
+                loc,
+                format!(
+                    "Soroban external functions can return at most 12 values, \
+                     but '{name}' returns {}",
+                    cfg.returns.len()
+                ),
+            ));
+        }
+
         for param in cfg.params.as_ref() {
             if let Some(unsupported_type) = unsupported_parameter_type(&param.ty, ns) {
                 ns.diagnostics.push(Diagnostic::error(
