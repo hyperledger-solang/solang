@@ -1998,7 +1998,8 @@ fn generate_modifier_dispatch(
 
     let return_instr = Instr::Return { value };
 
-    // create the instruction for the place holder
+    // create the instruction for the place holder. The arguments of the modifier may have changed
+    // the parameters of the function, e.g. `mod(x++)`, so pass on the variables.
     let placeholder = Instr::Call {
         res: func.symtable.returns.clone(),
         call: InternalCallTy::Static { cfg_no },
@@ -2007,10 +2008,17 @@ fn generate_modifier_dispatch(
             .params
             .iter()
             .enumerate()
-            .map(|(i, p)| Expression::FunctionArg {
-                loc: p.loc,
-                ty: p.ty.clone(),
-                arg_no: i,
+            .map(|(i, p)| match func.symtable.arguments[i] {
+                Some(var_no) => Expression::Variable {
+                    loc: p.loc,
+                    ty: p.ty.clone(),
+                    var_no,
+                },
+                None => Expression::FunctionArg {
+                    loc: p.loc,
+                    ty: p.ty.clone(),
+                    arg_no: i,
+                },
             })
             .collect(),
     };

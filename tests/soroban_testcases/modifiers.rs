@@ -121,3 +121,57 @@ fn call_by_cfg_number_not_function_number() {
     let res = runtime.invoke_contract(addr, "add", args);
     assert_eq!(u64::from_val(env, &res), 5);
 }
+
+/// The arguments of a modifier are evaluated before the body of the function, so the body must see
+/// the parameters they modify.
+#[test]
+fn argument_modifies_parameter() {
+    let runtime = build_solidity(
+        r#"contract C {
+        uint64 total;
+
+        modifier add(uint64 v) {
+            total += v;
+            _;
+        }
+
+        modifier twice(uint64 v) {
+            _;
+            total += v;
+            _;
+        }
+
+        function increment(uint64 x) public add(x++) returns (uint64) {
+            return total * 100 + x;
+        }
+
+        function assign(uint64 x, uint64 y) public add(x = y + 1) returns (uint64) {
+            return x * 100 + y;
+        }
+
+        function stacked(uint64 x) public add(x++) add(x++) returns (uint64) {
+            return x;
+        }
+
+        function repeated(uint64 x) public twice(x += 2) returns (uint64) {
+            total += x;
+            return total;
+        }
+    }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+
+    // the calls share the storage, so the order matters
+    for (function, args, expected) in [
+        ("increment", vec![5_u64], 506_u64),
+        ("assign", vec![1, 7], 807),
+        ("stacked", vec![5], 7),
+        ("repeated", vec![1], 33),
+    ] {
+        let args = args.into_iter().map(|arg| arg.into_val(env)).collect();
+        let res = runtime.invoke_contract(addr, function, args);
+        assert_eq!(u64::from_val(env, &res), expected, "{function}");
+    }
+}
