@@ -210,7 +210,10 @@ fn bitwise_or_values(
         .cartesian_product(right.iter())
         .map(|(l, r)| Value {
             value: l.value | (r.value & r.known_bits),
-            known_bits: l.known_bits | (r.value & r.known_bits),
+            // a bit is known if it is known on both sides, or if it is a known 1 on either side
+            known_bits: (l.known_bits & r.known_bits)
+                | (l.value & l.known_bits)
+                | (r.value & r.known_bits),
             bits: l.bits,
         })
         .collect()
