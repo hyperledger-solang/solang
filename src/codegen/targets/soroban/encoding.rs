@@ -142,6 +142,92 @@ pub fn soroban_encode(
     (buffer, size_expr, encoded_items)
 }
 
+/// `abi.encodePacked()`: the bytes of the arguments one after the other, as on Ethereum. Integers
+/// are big endian and have their declared width. Unlike `soroban_encode()` there are no `Val`s in
+/// the result, so equal arguments always give equal bytes.
+pub fn soroban_encode_packed(
+    loc: &Loc,
+    args: Vec<Expression>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    cfg: &mut ControlFlowGraph,
+) -> (Expression, Expression) {
+    let encoded = vartab.temp_name("abi_encoded_packed", &Type::DynamicBytes);
+    cfg.add(
+        vartab,
+        Instr::Set {
+            loc: *loc,
+            res: encoded,
+            expr: Expression::Builtin {
+                loc: *loc,
+                tys: vec![Type::DynamicBytes],
+                kind: Builtin::Concat,
+                args: args.into_iter().map(|arg| packed_bytes(arg, ns)).collect(),
+            },
+        },
+    );
+
+    let buffer = Expression::Variable {
+        loc: *loc,
+        ty: Type::DynamicBytes,
+        var_no: encoded,
+    };
+    let size = Expression::Builtin {
+        loc: *loc,
+        tys: vec![Type::Uint(32)],
+        kind: Builtin::ArrayLength,
+        args: vec![buffer.clone()],
+    };
+
+    (buffer, size)
+}
+
+/// Convert one argument of `abi.encodePacked()` to `bytes`. Sema rejects the other types.
+fn packed_bytes(item: Expression, ns: &Namespace) -> Expression {
+    let (fixed, length) = match item.ty() {
+        Type::UserType(n) => return packed_bytes(item.cast(&ns.user_types[n].ty, ns), ns),
+        Type::Enum(n) => return packed_bytes(item.cast(&ns.enums[n].ty, ns), ns),
+        Type::Bool => return packed_bytes(item.cast(&Type::Uint(8), ns), ns),
+        Type::Uint(bits) | Type::Int(bits) => {
+            let length = (bits / 8) as u8;
+            let unsigned = item.cast(&Type::Uint(bits), ns);
+            (unsigned.cast(&Type::Bytes(length), ns), length)
+        }
+        Type::Bytes(length) => (item, length),
+        Type::String | Type::DynamicBytes => {
+            return match item {
+                Expression::AllocDynamicBytes {
+                    loc,
+                    size,
+                    initializer,
+                    ..
+                } => Expression::AllocDynamicBytes {
+                    loc,
+                    ty: Type::DynamicBytes,
+                    size,
+                    initializer,
+                },
+                _ => item,
+            }
+        }
+        ty => panic!(
+            "{}",
+            CodegenError::unsupported_soroban_type(
+                item.loc(),
+                "by abi.encodePacked",
+                ty.to_string(ns),
+            )
+        ),
+    };
+
+    Expression::BytesCast {
+        loc: fixed.loc(),
+        ty: Type::DynamicBytes,
+        from: Type::Bytes(length),
+        expr: Box::new(fixed),
+    }
+}
+
 pub fn soroban_decode(
     _loc: &Loc,
     buffer: &Expression,

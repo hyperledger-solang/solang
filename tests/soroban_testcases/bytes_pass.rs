@@ -1539,3 +1539,64 @@ fn bytes_concat() {
         "concat_fixed(0xDEADBEEF, [01,02]) must produce [DE,AD,BE,EF,01,02]"
     );
 }
+
+#[test]
+fn bytes_concat_copies_single_argument() {
+    let src = build_solidity(
+        r#"contract T {
+            function one_argument(bytes memory a) public pure returns (bytes memory) {
+                bytes memory b = bytes.concat(a);
+                b[0] = 0xff;
+                return a;
+            }
+            function empty_literal(bytes memory a) public pure returns (bytes memory) {
+                bytes memory b = bytes.concat(a, "");
+                b[0] = 0xff;
+                return a;
+            }
+            function string_argument(string memory a) public pure returns (string memory) {
+                bytes memory b = bytes(string.concat(a, ""));
+                b[0] = "z";
+                return a;
+            }
+            function result(bytes memory a) public pure returns (bytes memory) {
+                bytes memory b = bytes.concat(a);
+                a[0] = 0xff;
+                return b;
+            }
+            function two_results(bytes2 a) public pure returns (bytes memory) {
+                bytes memory b = bytes.concat(a);
+                bytes memory c = bytes.concat(a);
+                b[0] = 0xff;
+                return c;
+            }
+        }"#,
+        |_| {},
+    );
+    let addr = src.contracts.last().unwrap();
+
+    for function in ["one_argument", "empty_literal", "result"] {
+        let a: Val = soroban_sdk::Bytes::from_array(&src.env, &[0x01, 0x02]).into_val(&src.env);
+        let result = src.invoke_contract(addr, function, vec![a]);
+        assert_eq!(
+            soroban_sdk::Bytes::from_val(&src.env, &result),
+            soroban_sdk::Bytes::from_array(&src.env, &[0x01, 0x02]),
+            "{function}"
+        );
+    }
+
+    let a: Val = BytesN::from_array(&src.env, &[0x01, 0x02]).into_val(&src.env);
+    let result = src.invoke_contract(addr, "two_results", vec![a]);
+    assert_eq!(
+        soroban_sdk::Bytes::from_val(&src.env, &result),
+        soroban_sdk::Bytes::from_array(&src.env, &[0x01, 0x02]),
+        "two_results"
+    );
+
+    let a: Val = soroban_sdk::String::from_str(&src.env, "abc").into_val(&src.env);
+    let result = src.invoke_contract(addr, "string_argument", vec![a]);
+    assert_eq!(
+        soroban_sdk::String::from_val(&src.env, &result),
+        soroban_sdk::String::from_str(&src.env, "abc")
+    );
+}

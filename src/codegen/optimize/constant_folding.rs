@@ -2070,19 +2070,17 @@ fn bytes_concat(
             res.push(expr);
         }
 
-        if res.len() == 1 {
-            (res[0].clone(), false)
-        } else {
-            (
-                Expression::Builtin {
-                    loc: *loc,
-                    tys: vec![Type::DynamicBytes],
-                    kind: Builtin::Concat,
-                    args: res,
-                },
-                false,
-            )
-        }
+        // Keep the concat even if there is only one argument left. The result is a new array,
+        // so changing it must not change the argument.
+        (
+            Expression::Builtin {
+                loc: *loc,
+                tys: vec![Type::DynamicBytes],
+                kind: Builtin::Concat,
+                args: res,
+            },
+            false,
+        )
     }
 }
 
