@@ -57,6 +57,7 @@ mod mappings;
 mod mappings_batch;
 mod mappings_incdec;
 mod mappings_length;
+mod mappings_push_pop;
 mod math;
 mod modifiers;
 mod multiple_returns;
