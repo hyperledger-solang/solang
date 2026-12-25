@@ -1722,6 +1722,16 @@ pub(super) fn resolve_method_call(
         }
 
         if !candidate_diagnostics.any_errors() {
+            if func.builtin == Builtin::ExtendTtl
+                && !matches!(expr, Expression::StorageVariable { .. })
+            {
+                diagnostics.push(Diagnostic::error(
+                    id.loc,
+                    "extendTtl() is only supported on top-level state variables".to_string(),
+                ));
+                return Err(());
+            }
+
             cast_args.insert(
                 0,
                 expr.cast(&id.loc, deref_ty, true, ns, diagnostics).unwrap(),
