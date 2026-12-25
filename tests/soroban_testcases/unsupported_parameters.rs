@@ -170,3 +170,44 @@ fn event_field_name_over_30_chars_is_rejected() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn address_integer_and_bytes_casts_are_rejected() {
+    let cases = [
+        (
+            r#"contract C { function f(address a) public pure returns (uint160) { return uint160(a); } }"#,
+            "conversion from address to uint160 is not supported on Soroban",
+        ),
+        (
+            r#"contract C { function f(address a) public pure returns (uint256) { return uint256(a); } }"#,
+            "conversion from address to uint256 is not supported on Soroban",
+        ),
+        (
+            r#"contract C { function f(address a) public pure returns (bytes32) { return bytes32(a); } }"#,
+            "conversion from address to bytes32 is not supported on Soroban",
+        ),
+        (
+            r#"contract C { function f(uint160 x) public pure returns (address) { return address(x); } }"#,
+            "conversion from uint160 to address is not supported on Soroban",
+        ),
+        (
+            r#"contract C { function f(bytes32 b) public pure returns (address) { return address(b); } }"#,
+            "conversion from bytes32 to address is not supported on Soroban",
+        ),
+        (
+            r#"contract C { function f() public pure returns (address) { return address(0); } }"#,
+            "conversion from uint8 to address is not supported on Soroban",
+        ),
+    ];
+
+    for (src, expected) in cases {
+        let ns = compile_soroban(src);
+        let errors = ns
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.level == Level::Error)
+            .collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "source: {src}, errors: {errors:?}");
+        assert_eq!(errors[0].message, expected);
+    }
+}
