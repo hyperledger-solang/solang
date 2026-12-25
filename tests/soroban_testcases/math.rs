@@ -29,6 +29,89 @@ fn math() {
 }
 
 #[test]
+fn assignments_before_return_ternary() {
+    let runtime = build_solidity(
+        r#"contract math {
+        function nested_if(uint64 n) public returns (uint64) {
+            uint64 x = 0;
+            if (n > 1) {
+                x = 5;
+                if (n > 2) return n > 9 ? 1 : 2;
+            }
+            return x;
+        }
+        function in_loop(uint64 n) public returns (uint64) {
+            uint64 sum = 0;
+            for (uint64 i = 0; i < n; i++) {
+                sum += 10;
+                if (sum > 30) return n > 9 ? 1 : 2;
+            }
+            return sum;
+        }
+        function in_while(uint64 n) public returns (uint64) {
+            uint64 sum = 0;
+            uint64 i = 0;
+            while (i < 5) {
+                i++;
+                sum += n;
+                if (sum > 30) return n > 9 ? 1 : 2;
+            }
+            return sum;
+        }
+        function pair(uint64 n) internal returns (uint64, uint64) {
+            uint64 x = 0;
+            if (n > 1) {
+                x = 5;
+                if (n > 2) return n > 9 ? (uint64(1), uint64(2)) : (uint64(3), uint64(4));
+            }
+            return (x, x + 1);
+        }
+        function tuple(uint64 n) public returns (uint64) {
+            (uint64 a, uint64 b) = pair(n);
+            return a * 10 + b;
+        }
+        function chained(uint64 n) public returns (uint64) {
+            uint64 x = 0;
+            if (n > 1) {
+                x = 5;
+                if (n > 2) return n > 9 ? 1 : n > 5 ? 2 : 3;
+            }
+            return x;
+        }
+    }"#,
+        |_| {},
+    );
+
+    let addr = runtime.contracts.last().unwrap();
+
+    for (name, n, expected) in [
+        ("nested_if", 1_u64, 0_u64),
+        ("nested_if", 2, 5),
+        ("nested_if", 3, 2),
+        ("nested_if", 10, 1),
+        ("in_loop", 0, 0),
+        ("in_loop", 3, 30),
+        ("in_loop", 4, 2),
+        ("in_loop", 10, 1),
+        ("in_while", 3, 15),
+        ("in_while", 7, 2),
+        ("in_while", 20, 1),
+        ("tuple", 1, 1),
+        ("tuple", 2, 56),
+        ("tuple", 3, 34),
+        ("tuple", 10, 12),
+        ("chained", 1, 0),
+        ("chained", 2, 5),
+        ("chained", 3, 3),
+        ("chained", 6, 2),
+        ("chained", 10, 1),
+    ] {
+        let res = runtime.invoke_contract(addr, name, vec![n.into_val(&runtime.env)]);
+        assert_eq!(u64::from_val(&runtime.env, &res), expected, "{name}({n})");
+    }
+}
+
+#[test]
 fn math_same_name() {
     let src = build_solidity(
         r#"contract math {
