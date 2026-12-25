@@ -145,6 +145,65 @@ const SRC: &str = r#"contract test {
         (a[0], m[1]) = (m[1], a[0]);
         return a[0] == 30 && m[1] == 10;
     }
+
+    // The indices and references on the left are evaluated before the first store.
+    function index_assigned() public returns (bool) {
+        uint64[3] memory a;
+        uint64 i = 0;
+        (i, a[i]) = (2, 9);
+        bool memory_ok = i == 2 && a[0] == 9 && a[2] == 0;
+        (a[i], i) = (8, 1);
+        memory_ok = memory_ok && i == 1 && a[1] == 0 && a[2] == 8;
+
+        x = 1;
+        m[1] = 0;
+        m[2] = 0;
+        (x, m[x + 1]) = (5, 7);
+        structs[1].a = 0;
+        structs[5].a = 0;
+        (x, structs[x].a) = (1, 6);
+        return memory_ok && x == 1 && m[2] == 7 && m[6] == 0
+            && structs[5].a == 6 && structs[1].a == 0;
+    }
+
+    function reference_assigned() public returns (bool) {
+        uint64[2] memory a = [uint64(1), 2];
+        uint64[2] memory b = [uint64(3), 4];
+        uint64[2] memory old = a;
+        (a, a[0]) = (b, 9);
+        (a[1], a) = (8, old);
+        return old[0] == 9 && old[1] == 2 && b[0] == 3 && b[1] == 8 && a[0] == 9;
+    }
+
+    function nested_index_assigned() public returns (bool) {
+        uint64[2][2] memory a;
+        uint64 i = 1;
+        (i, a[i][i]) = (0, 5);
+        return a[1][1] == 5 && a[0][0] == 0;
+    }
+
+    function next() private returns (uint64) {
+        x += 1;
+        return x;
+    }
+
+    // Each index is evaluated once, from left to right.
+    function index_with_side_effect() public returns (bool) {
+        x = 0;
+        (m[next()], m[next()], m[next()]) = (4, 5, 6);
+        return x == 3 && m[1] == 4 && m[2] == 5 && m[3] == 6;
+    }
+
+    // The values are stored from right to left. The first part is from the solc test
+    // viaYul/local_tuple_assignment.sol.
+    function same_element_twice() public returns (bool) {
+        uint64[3] memory a;
+        (a[0], a[1], , a[2], a[0]) = (1, 2, 3, 4, 42);
+        (m[1], m[1]) = (1, 2);
+        uint64 l;
+        (l, l) = (1, 2);
+        return a[0] == 1 && a[1] == 2 && a[2] == 4 && m[1] == 1 && l == 1;
+    }
 }"#;
 
 #[test]
@@ -170,6 +229,11 @@ fn tuple_assignment_to_elements() {
         "string_literals",
         "empty_literals",
         "fixed_bytes_to_bytes",
+        "index_assigned",
+        "reference_assigned",
+        "nested_index_assigned",
+        "index_with_side_effect",
+        "same_element_twice",
     ] {
         let res = runtime.invoke_contract(addr, function, vec![]);
         assert!(bool::from_val(&runtime.env, &res), "{function}");

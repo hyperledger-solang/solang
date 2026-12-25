@@ -1004,7 +1004,7 @@ fn destructure(
         return;
     }
 
-    let mut values = match expr {
+    let values = match expr {
         ast::Expression::List { list, .. } => {
             let mut values = Vec::new();
 
@@ -1080,9 +1080,25 @@ fn destructure(
         }
     };
 
-    for field in fields.iter() {
-        let right = values.remove(0);
+    // As in solc, the places to store to are evaluated before the first store, and the values are
+    // stored from right to left: `(i, a[i]) = (1, 2)` uses the old value of `i`, and after
+    // `(a[0], a[0]) = (1, 2)` the element is 1.
+    let assigned: Vec<usize> = fields
+        .iter()
+        .filter_map(|field| match field {
+            DestructureField::Expression(ast::Expression::Variable { var_no, .. }) => Some(*var_no),
+            _ => None,
+        })
+        .collect();
+    let several = fields
+        .iter()
+        .filter(|field| matches!(field, DestructureField::Expression(_)))
+        .count()
+        > 1;
 
+    let mut stores = Vec::new();
+
+    for (field, right) in fields.iter().zip(values) {
         match field {
             DestructureField::None => {
                 // nothing to do
@@ -1111,20 +1127,123 @@ fn destructure(
                     continue;
                 }
 
-                assign_single(
-                    left,
-                    expr,
-                    cfg,
-                    contract_no,
-                    Some(func),
-                    ns,
-                    vartab,
-                    opt,
-                    target,
-                );
+                let left = if several {
+                    evaluate_destination(
+                        left,
+                        &assigned,
+                        cfg,
+                        contract_no,
+                        func,
+                        ns,
+                        vartab,
+                        opt,
+                        target,
+                    )
+                } else {
+                    left.clone()
+                };
+
+                stores.push((left, expr));
             }
         }
     }
+
+    for (left, expr) in stores.into_iter().rev() {
+        assign_single(
+            &left,
+            expr,
+            cfg,
+            contract_no,
+            Some(func),
+            ns,
+            vartab,
+            opt,
+            target,
+        );
+    }
+}
+
+/// Evaluate the indices in a field on the left-hand side of a destructure statement, and the
+/// reference it goes through, so that a store to another field does not change them.
+fn evaluate_destination(
+    left: &ast::Expression,
+    assigned: &[usize],
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: &Function,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> ast::Expression {
+    let mut evaluate = |expr: &ast::Expression| match expr {
+        ast::Expression::NumberLiteral { .. }
+        | ast::Expression::BytesLiteral { .. }
+        | ast::Expression::BoolLiteral { .. }
+        | ast::Expression::StorageVariable { .. } => expr.clone(),
+        ast::Expression::Variable { var_no, .. } if !assigned.contains(var_no) => expr.clone(),
+        _ => {
+            let loc = expr.loc();
+            let value = expression(expr, cfg, contract_no, Some(func), ns, vartab, opt, target);
+            let ty = value.ty();
+            let var_no = vartab.temp_anonymous(&ty);
+
+            cfg.add(
+                vartab,
+                Instr::Set {
+                    loc,
+                    res: var_no,
+                    expr: value,
+                },
+            );
+
+            ast::Expression::Variable { loc, ty, var_no }
+        }
+    };
+
+    // The members and subscripts from the outside in, up to the reference they start from
+    let mut path = Vec::new();
+    let mut base = left;
+
+    while let ast::Expression::Subscript { array: inner, .. }
+    | ast::Expression::StructMember { expr: inner, .. } = base
+    {
+        path.push(base);
+        base = inner;
+    }
+
+    if path.is_empty() {
+        return left.clone();
+    }
+
+    let mut result = evaluate(base);
+
+    for expr in path.into_iter().rev() {
+        result = match expr {
+            ast::Expression::Subscript {
+                loc,
+                ty,
+                array_ty,
+                index,
+                ..
+            } => ast::Expression::Subscript {
+                loc: *loc,
+                ty: ty.clone(),
+                array_ty: array_ty.clone(),
+                array: Box::new(result),
+                index: Box::new(evaluate(index)),
+            },
+            ast::Expression::StructMember { loc, ty, field, .. } => ast::Expression::StructMember {
+                loc: *loc,
+                ty: ty.clone(),
+                expr: Box::new(result),
+                field: *field,
+            },
+            _ => unreachable!(),
+        };
+    }
+
+    result
 }
 
 /// The type of the value which a field of a destructure statement takes.
