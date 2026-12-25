@@ -705,6 +705,21 @@ pub fn expression(
                 }
             }
 
+            let hoisted = hoist_compound_assign_indices(
+                left,
+                right,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            );
+            let (left, right) = hoisted
+                .as_ref()
+                .map_or((left.as_ref(), right.as_ref()), |(l, r)| (l, r));
+
             let mut cfg_right = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
 
             // If an assignment where the left hand side is an array, call a helper function that updates the temp variable.
@@ -712,7 +727,7 @@ pub fn expression(
                 ty: Type::Array(..),
                 var_no,
                 ..
-            } = &**left
+            } = left
             {
                 // If cfg_right is an AllocDynamicArray(_,_,size,_), update it such that it becomes AllocDynamicArray(_,_,temp_var,_) to avoid repetitive expressions in the cfg.
                 cfg_right = handle_array_assign(cfg_right, cfg, vartab, *var_no);
@@ -4535,5 +4550,116 @@ pub(crate) fn storage_type(expr: &ast::Expression, ns: &Namespace) -> Option<pt:
             var.storage_type.clone()
         }
         _ => None,
+    }
+}
+
+/// In compound assignments (e.g. `arr[idx()] += 5`), sema clones the LHS into
+/// both `left` and the inner load of `right`. Evaluate any non-trivial subscript
+/// index once into a temporary and substitute it into both sides.
+#[allow(clippy::too_many_arguments)]
+fn hoist_compound_assign_indices(
+    left: &ast::Expression,
+    right: &ast::Expression,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> Option<(ast::Expression, ast::Expression)> {
+    if !matches!(
+        left,
+        ast::Expression::Subscript { .. } | ast::Expression::StructMember { .. }
+    ) {
+        return None;
+    }
+
+    let mut new_right = right.clone();
+    let mut inner_lhs = match &mut new_right {
+        ast::Expression::Add { left, .. }
+        | ast::Expression::Subtract { left, .. }
+        | ast::Expression::Multiply { left, .. }
+        | ast::Expression::Divide { left, .. }
+        | ast::Expression::Modulo { left, .. }
+        | ast::Expression::BitwiseOr { left, .. }
+        | ast::Expression::BitwiseAnd { left, .. }
+        | ast::Expression::BitwiseXor { left, .. }
+        | ast::Expression::ShiftLeft { left, .. }
+        | ast::Expression::ShiftRight { left, .. } => left.as_mut(),
+        _ => return None,
+    };
+    while let ast::Expression::Load { expr, .. } | ast::Expression::StorageLoad { expr, .. } =
+        inner_lhs
+    {
+        inner_lhs = expr.as_mut();
+    }
+    if inner_lhs != left {
+        return None;
+    }
+
+    let mut new_left = left.clone();
+    if !hoist_subscript_indices(
+        &mut new_left,
+        cfg,
+        contract_no,
+        func,
+        ns,
+        vartab,
+        opt,
+        target,
+    ) {
+        return None;
+    }
+    *inner_lhs = new_left.clone();
+    Some((new_left, new_right))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hoist_subscript_indices(
+    expr: &mut ast::Expression,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> bool {
+    match expr {
+        ast::Expression::Subscript { array, index, .. } => {
+            let mut changed =
+                hoist_subscript_indices(array, cfg, contract_no, func, ns, vartab, opt, target);
+            if !matches!(
+                index.as_ref(),
+                ast::Expression::Variable { .. }
+                    | ast::Expression::NumberLiteral { .. }
+                    | ast::Expression::BoolLiteral { .. }
+                    | ast::Expression::BytesLiteral { .. }
+            ) {
+                let idx_cfg = expression(index, cfg, contract_no, func, ns, vartab, opt, target);
+                let idx_ty = index.ty();
+                let tmp = vartab.temp_anonymous(&idx_ty);
+                cfg.add(
+                    vartab,
+                    Instr::Set {
+                        loc: index.loc(),
+                        res: tmp,
+                        expr: idx_cfg,
+                    },
+                );
+                **index = ast::Expression::Variable {
+                    loc: index.loc(),
+                    ty: idx_ty,
+                    var_no: tmp,
+                };
+                changed = true;
+            }
+            changed
+        }
+        ast::Expression::StructMember { expr: inner, .. } => {
+            hoist_subscript_indices(inner, cfg, contract_no, func, ns, vartab, opt, target)
+        }
+        _ => false,
     }
 }
