@@ -45,6 +45,7 @@ mod example_mint_lock;
 mod example_multisig_1_of_n_account;
 mod example_other_custom_types;
 mod example_pause;
+mod example_registry;
 mod example_simple_account;
 mod example_single_offer;
 mod example_upgradeable_contract;
