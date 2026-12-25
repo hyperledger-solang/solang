@@ -210,6 +210,20 @@ pub(super) fn assign_expr(
     context.lvalue = false;
     let set = expression(right, &mut context, ns, symtable, diagnostics, resolve_to)?;
     used_variable(ns, &set, symtable);
+
+    // The other operators cast the right hand side to the type of the variable, which loads it if it
+    // is a storage variable or an element of an array or struct. The amount of a shift keeps its own
+    // type, so it needs to be loaded here.
+    let set = if matches!(
+        expr,
+        pt::Expression::AssignShiftLeft(..) | pt::Expression::AssignShiftRight(..)
+    ) {
+        type_bits_and_sign(&set.ty(), &left.loc(), false, ns, diagnostics)?;
+        let ty = set.ty().deref_any().clone();
+        set.cast(&right.loc(), &ty, true, ns, diagnostics)?
+    } else {
+        set
+    };
     let set_type = set.ty();
 
     let assign_operation = |assign: Expression,
