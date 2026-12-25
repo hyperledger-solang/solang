@@ -107,6 +107,42 @@ fn address_equal_arg_vs_arg() {
     assert!(!bool::from_val(&runtime.env, &res));
 }
 
+#[test]
+fn address_ordering() {
+    let runtime = build_solidity(
+        r#"contract C {
+            function lt(address a, address b) public pure returns (bool) { return a < b; }
+            function le(address a, address b) public pure returns (bool) { return a <= b; }
+            function gt(address a, address b) public pure returns (bool) { return a > b; }
+            function ge(address a, address b) public pure returns (bool) { return a >= b; }
+        }"#,
+        |_| {},
+    );
+    let env = &runtime.env;
+    let a = Address::generate(env);
+    let b = Address::generate(env);
+
+    for (left, right) in [(&a, &b), (&b, &a), (&a, &a)] {
+        for (op, expected) in [
+            ("lt", left < right),
+            ("le", left <= right),
+            ("gt", left > right),
+            ("ge", left >= right),
+        ] {
+            let result = runtime.invoke_contract(
+                &runtime.contracts[0],
+                op,
+                vec![left.into_val(env), right.into_val(env)],
+            );
+            assert_eq!(
+                bool::from_val(env, &result),
+                expected,
+                "{left:?} {op} {right:?}"
+            );
+        }
+    }
+}
+
 const CONSTRUCTOR_SRC: &str = r#"contract addr_cmp_ctor {
     address instance admin;
 
