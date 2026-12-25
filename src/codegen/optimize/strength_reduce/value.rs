@@ -122,39 +122,20 @@ impl Value {
         (self.known_bits[sign_bit], self.value[sign_bit])
     }
 
-    /// Calculate the signed max value
+    /// Calculate the signed max value, sign extended to all the bits
     pub(super) fn get_signed_max_value(&self) -> Bits {
-        let negative = match self.sign() {
-            (true, sign) => sign,
-            (false, _) => false,
-        };
-
-        if !negative {
-            // we know the value is positive; same as unsigned
-            self.get_unsigned_max_value()
-        } else {
-            // the value might be negative. So, we want to know which bits are zero
-            let mut v = self.get_unsigned_min_value();
-            v[self.bits - 1..].fill(true);
-            v
-        }
+        // unknown bits are 1, apart from the sign bit: that is only set if the value is negative
+        let mut v = self.get_unsigned_max_value();
+        v[self.bits - 1..].fill(self.sign() == (true, true));
+        v
     }
 
+    /// Calculate the signed min value, sign extended to all the bits
     pub(super) fn get_signed_min_value(&self) -> Bits {
-        let negative = match self.sign() {
-            (true, sign) => sign,
-            (false, _) => true,
-        };
-
-        if !negative {
-            // we know the value is positive; same as unsigned
-            self.get_unsigned_min_value()
-        } else {
-            // the value might be negative. So, we want to know which bits are zero
-            let mut v = self.get_unsigned_max_value();
-            v[self.bits - 1..].fill(true);
-            v
-        }
+        // unknown bits are 0, apart from the sign bit: that is only clear if the value is positive
+        let mut v = self.get_unsigned_min_value();
+        v[self.bits - 1..].fill(self.sign() != (true, false));
+        v
     }
 
     pub(super) fn all_known(&self) -> bool {
