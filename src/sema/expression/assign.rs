@@ -5,8 +5,8 @@ use crate::sema::diagnostics::Diagnostics;
 use crate::sema::expression::integers::type_bits_and_sign;
 use crate::sema::expression::resolve_expression::expression;
 use crate::sema::expression::{ExprContext, ResolveTo};
-use crate::sema::symtable::Symtable;
-use crate::sema::unused_variable::{assigned_variable, used_variable};
+use crate::sema::symtable::{may_be_reference, Symtable};
+use crate::sema::unused_variable::{assigned_reference, assigned_variable, used_variable};
 use solang_parser::diagnostics::Diagnostic;
 use solang_parser::pt;
 use solang_parser::pt::CodeLocation;
@@ -52,6 +52,9 @@ pub(super) fn assign_single(
     val.check_constant_overflow(diagnostics);
 
     used_variable(ns, &val, symtable);
+    if may_be_reference(&val, ns) {
+        assigned_reference(&var, symtable);
+    }
     match &var {
         Expression::ConstantVariable {
             loc,

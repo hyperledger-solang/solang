@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::str;
 use std::sync::Arc;
 
-use super::ast::{Diagnostic, Namespace, Type};
+use super::ast::{Diagnostic, Namespace, RetrieveType, Type};
 use super::expression::ExprContext;
 use crate::sema::ast::Expression;
 use solang_parser::pt;
@@ -22,6 +22,8 @@ pub struct Variable {
     pub usage_type: VariableUsage,
     pub initializer: VariableInitializer,
     pub storage_location: Option<pt::StorageLocation>,
+    /// The variable, or a member or element of it, was assigned a reference after its declaration
+    pub assigned_reference: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -48,20 +50,36 @@ impl Variable {
             Some(pt::StorageLocation::Memory(_)) | Some(pt::StorageLocation::Storage(_)) | None
         ) && self.ty.is_reference_type(ns)
         {
+            if self.assigned_reference {
+                return true;
+            }
+
             if let VariableInitializer::Solidity(Some(expr)) = &self.initializer {
-                // If the initializer is an array allocation, a constructor or a struct literal,
-                // the variable is not a reference to another.
-                return !matches!(
-                    **expr,
-                    Expression::AllocDynamicBytes { .. }
-                        | Expression::ArrayLiteral { .. }
-                        | Expression::Constructor { .. }
-                        | Expression::StructLiteral { .. }
-                );
+                return may_be_reference(expr, ns);
             }
         }
 
         false
+    }
+}
+
+/// Can the value of this expression share its data with another variable? This is not the case for
+/// an array allocation or a constructor, nor for an array or struct literal, unless one of the
+/// values in the literal is a reference.
+pub fn may_be_reference(expr: &Expression, ns: &Namespace) -> bool {
+    if !expr.ty().is_reference_type(ns) {
+        return false;
+    }
+
+    match expr {
+        Expression::AllocDynamicBytes { .. } | Expression::Constructor { .. } => false,
+        Expression::ArrayLiteral { values, .. } => {
+            values.iter().any(|value| may_be_reference(value, ns))
+        }
+        Expression::StructLiteral { values, .. } => {
+            values.iter().any(|(_, value)| may_be_reference(value, ns))
+        }
+        _ => true,
     }
 }
 
@@ -118,6 +136,7 @@ impl Symtable {
                 usage_type,
                 read: false,
                 storage_location,
+                assigned_reference: false,
             },
         );
 
