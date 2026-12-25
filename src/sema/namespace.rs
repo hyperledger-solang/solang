@@ -23,6 +23,26 @@ use solang_parser::{
 };
 use std::collections::HashMap;
 
+/// Error message and notes for redefining `name`; builtins have no location, so they get no note
+fn function_redefinition(name: &str, previous: &[(pt::Loc, usize)]) -> (String, Vec<Note>) {
+    let notes: Vec<Note> = previous
+        .iter()
+        .filter(|(loc, _)| *loc != pt::Loc::Builtin)
+        .map(|(loc, _)| Note {
+            loc: *loc,
+            message: "location of previous definition".to_owned(),
+        })
+        .collect();
+
+    let message = if notes.is_empty() {
+        format!("{name} is already defined as a builtin function")
+    } else {
+        format!("{name} is already defined as a function")
+    };
+
+    (message, notes)
+}
+
 /// Provides context information for the `resolve_type` function.
 #[derive(PartialEq, Eq)]
 pub(super) enum ResolveTypeContext {
@@ -97,19 +117,10 @@ impl Namespace {
             self.function_symbols
                 .get(&(file_no, contract_no, id.name.to_owned()))
         {
-            let notes = v
-                .iter()
-                .map(|(pos, _)| Note {
-                    loc: *pos,
-                    message: "location of previous definition".to_owned(),
-                })
-                .collect();
+            let (message, notes) = function_redefinition(&id.name, v);
 
-            self.diagnostics.push(Diagnostic::error_with_notes(
-                id.loc,
-                format!("{} is already defined as a function", id.name),
-                notes,
-            ));
+            self.diagnostics
+                .push(Diagnostic::error_with_notes(id.loc, message, notes));
 
             return false;
         }
@@ -195,19 +206,10 @@ impl Namespace {
                 self.function_symbols
                     .get(&(file_no, None, id.name.to_owned()))
             {
-                let notes = v
-                    .iter()
-                    .map(|(pos, _)| Note {
-                        loc: *pos,
-                        message: "location of previous definition".to_owned(),
-                    })
-                    .collect();
+                let (message, notes) = function_redefinition(&id.name, v);
 
-                self.diagnostics.push(Diagnostic::warning_with_notes(
-                    id.loc,
-                    format!("{} is already defined as a function", id.name),
-                    notes,
-                ));
+                self.diagnostics
+                    .push(Diagnostic::warning_with_notes(id.loc, message, notes));
             }
 
             if let Some(sym) = self
