@@ -444,3 +444,70 @@ fn i64_ops() {
     let expected: Val = (1_i64).into_val(&runtime.env);
     assert!(expected.shallow_eq(&res));
 }
+
+#[test]
+fn addmod_and_mulmod_work_on_soroban() {
+    use soroban_sdk::{FromVal, U256};
+
+    let runtime = build_solidity(
+        r#"contract C {
+            function do_addmod(uint256 a, uint256 b, uint256 k) public pure returns (uint256) {
+                return addmod(a, b, k);
+            }
+
+            function do_mulmod(uint256 a, uint256 b, uint256 k) public pure returns (uint256) {
+                return mulmod(a, b, k);
+            }
+        }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+
+    let a = U256::from_u32(env, 10);
+    let b = U256::from_u32(env, 20);
+    let k = U256::from_u32(env, 7);
+
+    let add_res = runtime.invoke_contract(
+        addr,
+        "do_addmod",
+        vec![
+            a.clone().into_val(env),
+            b.clone().into_val(env),
+            k.clone().into_val(env),
+        ],
+    );
+    assert_eq!(U256::from_val(env, &add_res), U256::from_u32(env, 2));
+
+    let mul_res = runtime.invoke_contract(
+        addr,
+        "do_mulmod",
+        vec![a.into_val(env), b.into_val(env), k.clone().into_val(env)],
+    );
+    assert_eq!(U256::from_val(env, &mul_res), U256::from_u32(env, 4));
+
+    // Zero modulus does not crash LLVM and returns 0 per Solang's codegen guard.
+    let zero = U256::from_u32(env, 0);
+    let one = U256::from_u32(env, 1);
+    let add_zero = runtime.invoke_contract(
+        addr,
+        "do_addmod",
+        vec![
+            one.clone().into_val(env),
+            one.clone().into_val(env),
+            zero.clone().into_val(env),
+        ],
+    );
+    assert_eq!(U256::from_val(env, &add_zero), zero);
+
+    let mul_zero = runtime.invoke_contract(
+        addr,
+        "do_mulmod",
+        vec![
+            one.clone().into_val(env),
+            one.into_val(env),
+            zero.clone().into_val(env),
+        ],
+    );
+    assert_eq!(U256::from_val(env, &mul_zero), zero);
+}
