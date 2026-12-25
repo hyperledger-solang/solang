@@ -38,6 +38,7 @@ mod example_deployer;
 mod example_eth_abi;
 mod example_events;
 mod example_groth16_verifier;
+mod example_guestbook;
 mod example_hello_world;
 mod example_increment_with_pause;
 mod example_merkle_distribution;
