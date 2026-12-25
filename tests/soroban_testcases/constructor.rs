@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::SorobanEnv;
+use crate::{compile_soroban, SorobanEnv};
 use indexmap::Equivalent;
 use soroban_sdk::{testutils::Address as _, Address, FromVal, IntoVal, String, Val};
 
@@ -40,4 +40,24 @@ fn constructor_profile_test() {
 
     let expected_age: u32 = FromVal::from_val(&runtime.env, &age_ret);
     assert_eq!(expected_age, 30);
+}
+
+#[test]
+fn two_constructors_are_rejected() {
+    let ns = compile_soroban(
+        r#"
+        contract Counter {
+            constructor() {
+            }
+
+            constructor(uint32 initial) {
+            }
+        }
+        "#,
+    );
+
+    assert!(ns.diagnostics.any_errors());
+    assert!(ns
+        .diagnostics
+        .contains_message("constructor already defined"));
 }
