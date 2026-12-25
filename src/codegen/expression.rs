@@ -1351,27 +1351,67 @@ pub fn expression(
                 target.storage_array_pop(loc, args, &ty[0], cfg, contract_no, func, ns, vartab, opt)
             } else {
                 let address_res = vartab.temp_anonymous(&ty[0]);
-
-                let array_pos =
-                    match expression(&args[0], cfg, contract_no, func, ns, vartab, opt, target) {
-                        Expression::Variable { var_no, .. } => {
-                            vartab.set_dirty(var_no);
-
-                            var_no
-                        }
-                        _ => unreachable!(),
-                    };
+                let array_expr =
+                    expression(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
+                let array_ty = args[0].ty();
+                let (array_pos, ref_dest) = match (&array_expr, &array_ty) {
+                    (Expression::Variable { var_no, .. }, _) => {
+                        vartab.set_dirty(*var_no);
+                        (*var_no, None)
+                    }
+                    (_, Type::Ref(inner_ty)) => {
+                        let tmp = vartab.temp_anonymous(inner_ty);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
+                                loc: *loc,
+                                res: tmp,
+                                expr: Expression::Load {
+                                    loc: *loc,
+                                    ty: inner_ty.as_ref().clone(),
+                                    expr: Box::new(array_expr.clone()),
+                                },
+                            },
+                        );
+                        (tmp, Some((array_expr, inner_ty.as_ref().clone())))
+                    }
+                    _ => {
+                        let tmp = vartab.temp_anonymous(&array_ty);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
+                                loc: *loc,
+                                res: tmp,
+                                expr: array_expr,
+                            },
+                        );
+                        (tmp, None)
+                    }
+                };
 
                 cfg.add(
                     vartab,
                     Instr::PopMemory {
                         res: address_res,
-                        ty: args[0].ty(),
+                        ty: array_ty.deref_memory().clone(),
                         array: array_pos,
                         loc: *loc,
                     },
                 );
                 cfg.modify_temp_array_length(*loc, true, array_pos, vartab);
+                if let Some((dest, inner_ty)) = ref_dest {
+                    cfg.add(
+                        vartab,
+                        Instr::Store {
+                            dest,
+                            data: Expression::Variable {
+                                loc: Loc::Codegen,
+                                ty: inner_ty,
+                                var_no: array_pos,
+                            },
+                        },
+                    );
+                }
 
                 Expression::Variable {
                     loc: *loc,
@@ -1671,24 +1711,65 @@ fn memory_array_push(
     target: &dyn TargetCodegen,
 ) -> Expression {
     let address_res = vartab.temp_anonymous(ty);
-    let array_pos = match expression(array, cfg, contract_no, func, ns, vartab, opt, target) {
-        Expression::Variable { var_no, .. } => {
-            vartab.set_dirty(var_no);
-
-            var_no
+    let array_expr = expression(array, cfg, contract_no, func, ns, vartab, opt, target);
+    let array_ty = array.ty();
+    let (array_pos, ref_dest) = match (&array_expr, &array_ty) {
+        (Expression::Variable { var_no, .. }, _) => {
+            vartab.set_dirty(*var_no);
+            (*var_no, None)
         }
-        _ => unreachable!(),
+        (_, Type::Ref(inner_ty)) => {
+            let tmp = vartab.temp_anonymous(inner_ty);
+            cfg.add(
+                vartab,
+                Instr::Set {
+                    loc: *loc,
+                    res: tmp,
+                    expr: Expression::Load {
+                        loc: *loc,
+                        ty: inner_ty.as_ref().clone(),
+                        expr: Box::new(array_expr.clone()),
+                    },
+                },
+            );
+            (tmp, Some((array_expr, inner_ty.as_ref().clone())))
+        }
+        _ => {
+            let tmp = vartab.temp_anonymous(&array_ty);
+            cfg.add(
+                vartab,
+                Instr::Set {
+                    loc: *loc,
+                    res: tmp,
+                    expr: array_expr,
+                },
+            );
+            (tmp, None)
+        }
     };
     cfg.add(
         vartab,
         Instr::PushMemory {
             res: address_res,
-            ty: array.ty(),
+            ty: array_ty.deref_memory().clone(),
             array: array_pos,
             value: Box::new(value),
         },
     );
     cfg.modify_temp_array_length(*loc, false, array_pos, vartab);
+    if let Some((dest, inner_ty)) = ref_dest {
+        cfg.add(
+            vartab,
+            Instr::Store {
+                dest,
+                data: Expression::Variable {
+                    loc: Loc::Codegen,
+                    ty: inner_ty,
+                    var_no: array_pos,
+                },
+            },
+        );
+    }
 
     Expression::Variable {
         loc: *loc,
