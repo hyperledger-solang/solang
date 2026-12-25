@@ -170,3 +170,115 @@ fn event_field_name_over_30_chars_is_rejected() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn exported_function_and_parameter_name_length_limits() {
+    // 32-byte public function name, 30-byte parameter name, and >32-byte internal function are allowed.
+    let ns = compile_soroban(
+        r#"contract test {
+    function exact_thirty_two_byte_func_name1(uint32 param_name_with_thirty_bytes_1) public pure returns (uint32) {
+        return param_name_with_thirty_bytes_1;
+    }
+
+    function this_internal_function_name_is_definitely_longer_than_32_bytes() internal pure returns (uint32) {
+        return 1;
+    }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // >32-byte public function name should emit a diagnostic instead of panicking.
+    let ns = compile_soroban(
+        r#"contract test {
+    function this_function_name_is_way_longer_than_32_chars() public pure returns (uint64) {
+        return 42;
+    }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors.iter().any(|diagnostic| {
+        diagnostic
+            .message
+            .contains("exceeds maximum length of 32 bytes")
+    }));
+
+    // >32-byte mangled name from overloaded public functions should also emit a diagnostic.
+    let ns = compile_soroban(
+        r#"contract test {
+    function f(uint256[][] memory a, uint256 b, uint256 c) public pure returns (uint256) {
+        return uint256(a.length) + b + c;
+    }
+
+    function f(uint256 a) public pure returns (uint256) {
+        return a;
+    }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors.iter().any(|diagnostic| {
+        diagnostic
+            .message
+            .contains("exceeds maximum length of 32 bytes")
+    }));
+
+    // >30-byte parameter name on a public function should emit a diagnostic instead of panicking.
+    let ns = compile_soroban(
+        r#"contract test {
+    function ok_name(uint32 this_parameter_name_exceeds_30_bytes_limit) public pure returns (uint32) {
+        return this_parameter_name_exceeds_30_bytes_limit;
+    }
+}"#,
+    );
+
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors.iter().any(|diagnostic| {
+        diagnostic
+            .message
+            .contains("exceeds maximum length of 30 bytes")
+    }));
+}
+
+#[test]
+fn exported_names_ignore_overridden_base_parameters() {
+    let ns = compile_soroban(
+        r#"abstract contract Base {
+    function f(uint32 this_parameter_name_exceeds_30_bytes_limit) public pure virtual returns (uint32) {
+        return this_parameter_name_exceeds_30_bytes_limit;
+    }
+}
+contract Derived is Base {
+    function f(uint32 value) public pure override returns (uint32) {
+        return value;
+    }
+}"#,
+    );
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:?}");
+}
