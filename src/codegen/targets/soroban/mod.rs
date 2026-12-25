@@ -37,6 +37,10 @@ pub(crate) struct SorobanTarget;
 
 impl TargetCodegen for SorobanTarget {
     fn validate_contract(&self, contract_no: usize, ns: &mut Namespace) {
+        validate_exported_struct_specs(contract_no, ns);
+        if ns.diagnostics.any_errors() {
+            return;
+        }
         validate_accessor_abi_types(contract_no, ns);
         validate_events(ns);
         // TODO: Soroban event-field validation is intentionally not performed yet.
@@ -1749,6 +1753,87 @@ pub(crate) fn soroban_address_compare(
             left: Box::new(ordering),
             right: Box::new(zero),
         }
+    }
+}
+
+const SOROBAN_MAX_STRUCT_NAME_LEN: usize = 60;
+const SOROBAN_MAX_STRUCT_FIELD_NAME_LEN: usize = 30;
+const SOROBAN_MAX_STRUCT_FIELDS: usize = 50;
+
+fn collect_exported_structs(ty: &Type, ns: &Namespace, acc: &mut Vec<usize>) {
+    match ty {
+        Type::Ref(inner) | Type::SorobanHandle(inner) | Type::StorageRef(_, inner) => {
+            collect_exported_structs(inner, ns, acc);
+        }
+        Type::Struct(StructType::UserDefined(n)) => {
+            if !acc.contains(n) {
+                acc.push(*n);
+                for f in &ns.structs[*n].fields {
+                    collect_exported_structs(&f.ty, ns, acc);
+                }
+            }
+        }
+        Type::Array(elem, _) => collect_exported_structs(elem, ns, acc),
+        _ => {}
+    }
+}
+
+fn validate_exported_struct_specs(contract_no: usize, ns: &mut Namespace) {
+    let mut structs = Vec::new();
+    for &func_no in ns.contracts[contract_no].all_functions.keys() {
+        if !ns.function_externally_callable(contract_no, Some(func_no)) {
+            continue;
+        }
+        let func = &ns.functions[func_no];
+        for p in func.params.as_ref() {
+            collect_exported_structs(&p.ty, ns, &mut structs);
+        }
+        for r in func.returns.as_ref() {
+            collect_exported_structs(&r.ty, ns, &mut structs);
+        }
+    }
+
+    let mut diagnostics = Vec::new();
+    for struct_no in structs {
+        let decl = &ns.structs[struct_no];
+        if decl.id.name.len() > SOROBAN_MAX_STRUCT_NAME_LEN {
+            diagnostics.push(Diagnostic::error(
+                decl.id.loc,
+                format!(
+                    "Soroban struct name '{}' exceeds maximum length of {SOROBAN_MAX_STRUCT_NAME_LEN} bytes (found {})",
+                    decl.id.name,
+                    decl.id.name.len()
+                ),
+            ));
+        }
+        if decl.fields.len() > SOROBAN_MAX_STRUCT_FIELDS {
+            diagnostics.push(Diagnostic::error(
+                decl.loc,
+                format!(
+                    "Soroban struct '{}' has {} fields, exceeding maximum of {SOROBAN_MAX_STRUCT_FIELDS} fields",
+                    decl.id.name,
+                    decl.fields.len()
+                ),
+            ));
+        }
+        for f in &decl.fields {
+            if let Some(id) = &f.id {
+                if id.name.len() > SOROBAN_MAX_STRUCT_FIELD_NAME_LEN {
+                    diagnostics.push(Diagnostic::error(
+                        id.loc,
+                        format!(
+                            "Soroban struct field name '{}' exceeds maximum length of {SOROBAN_MAX_STRUCT_FIELD_NAME_LEN} bytes (found {})",
+                            id.name,
+                            id.name.len()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    for d in diagnostics {
+        ns.diagnostics.push(d);
     }
 }
 
