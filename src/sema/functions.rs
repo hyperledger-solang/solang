@@ -483,8 +483,8 @@ pub fn contract_function(
     function_prototype_annotations(&mut fdecl, annotations, ns);
 
     if func.ty == pt::FunctionTy::Constructor {
-        // In the eth solidity only one constructor is allowed
-        if ns.target == Target::EVM {
+        // Only one constructor is allowed on EVM and Soroban
+        if matches!(ns.target, Target::EVM | Target::Soroban) {
             if let Some(prev_func_no) = ns.contracts[contract_no]
                 .functions
                 .iter()

@@ -351,6 +351,7 @@ pub(crate) fn statement(
                 },
             );
 
+            loops.leave_scope();
             let set = vartab.pop_dirty_tracker();
             cfg.set_phis(end, set.clone());
             cfg.set_phis(body, set.clone());
