@@ -22,6 +22,7 @@ mod constructor;
 mod contract_types;
 mod cross_contract_calls;
 mod custom_errors;
+mod destructure_elements;
 mod dynarray_elemops_bool;
 mod dynarray_elemops_bytes_string;
 mod dynarray_elemops_int;
