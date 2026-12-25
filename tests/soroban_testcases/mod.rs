@@ -88,3 +88,4 @@ mod try_catch;
 mod ttl;
 mod udvt;
 mod unsupported_parameters;
+mod using_renamed;

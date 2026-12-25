@@ -824,6 +824,7 @@ pub enum UsingList {
 #[derive(Debug)]
 pub struct UsingFunction {
     pub loc: pt::Loc,
+    pub name: String,
     pub function_no: usize,
     pub oper: Option<pt::UserDefinedOperator>,
 }
