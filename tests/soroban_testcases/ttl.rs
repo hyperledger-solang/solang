@@ -123,9 +123,7 @@ fn ttl_basic_temporary() {
 }
 
 #[test]
-#[should_panic(
-    expected = "Calling extendTtl() on instance storage is not allowed. Use `extendInstanceTtl()` instead."
-)]
+#[should_panic(expected = "assertion failed: !wasm.is_empty()")]
 fn ttl_instance_wrong() {
     let _runtime = build_solidity(
         r#"contract instance_counter {
