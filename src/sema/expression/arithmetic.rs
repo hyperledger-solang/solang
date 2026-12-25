@@ -971,9 +971,12 @@ pub(super) fn incr_decr(
     }
 }
 
-// When generating shifts, llvm wants both arguments to have the same width. We want the
-// result of the shift to be left argument, so this function coercies the right argument
-// into the right length.
+// The result of a shift has the type of the left argument, so the right argument is widened to
+// the width of the left argument if it is narrower. Whether to zero or sign extend depends on the
+// type of the right argument itself: uint8(200) is 200, also if an int256 is shifted by it.
+//
+// A right argument which is wider is not truncated, since `x << 256` is not `x << 0` for a uint8 x.
+// The shift is emitted with a check on the full right argument.
 pub fn cast_shift_arg(
     loc: &pt::Loc,
     expr: Expression,
@@ -981,24 +984,16 @@ pub fn cast_shift_arg(
     ty: &Type,
     ns: &Namespace,
 ) -> Expression {
-    let to_width = ty.bits(ns);
-
-    if from_width == to_width {
+    if from_width >= ty.bits(ns) {
         expr
-    } else if from_width < to_width && ty.is_signed_int(ns) {
+    } else if expr.ty().is_signed_int(ns) {
         Expression::SignExt {
             loc: *loc,
             to: ty.clone(),
             expr: Box::new(expr),
         }
-    } else if from_width < to_width && !ty.is_signed_int(ns) {
-        Expression::ZeroExt {
-            loc: *loc,
-            to: ty.clone(),
-            expr: Box::new(expr),
-        }
     } else {
-        Expression::Trunc {
+        Expression::ZeroExt {
             loc: *loc,
             to: ty.clone(),
             expr: Box::new(expr),

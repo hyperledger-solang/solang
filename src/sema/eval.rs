@@ -128,7 +128,7 @@ pub fn eval_const_number(
         } => {
             let l = eval_const_number(left, ns, diagnostics)?.1;
             let r = eval_const_number(right, ns, diagnostics)?.1;
-            let r = match r.to_usize() {
+            let r = match r.to_u16() {
                 Some(r) => r,
                 None => {
                     diagnostics.push(Diagnostic::error(*loc, format!("cannot left shift by {r}")));
@@ -592,7 +592,9 @@ pub(crate) fn eval_constants_in_expression(
                 }),
             ) = (&left, &right)
             {
-                if overflow_diagnostic(right, &Type::Uint(64), right_loc).is_some() {
+                // The result needs as many bits of memory as the amount, and does not fit any type if
+                // the amount is this large.
+                if overflow_diagnostic(right, &Type::Uint(16), right_loc).is_some() {
                     diagnostics.push(Diagnostic::error(
                         *right_loc,
                         format!("left shift by {right} is not possible"),
