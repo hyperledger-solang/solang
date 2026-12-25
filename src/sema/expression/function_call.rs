@@ -113,6 +113,19 @@ pub(super) fn call_function_type(
         mutability,
     } = ty
     {
+        if ns.target == Target::Soroban {
+            // An external function value holds an address and a selector, but Soroban calls
+            // functions by name, and the name cannot be recovered from the selector.
+            diagnostics.push(Diagnostic::error(
+                *loc,
+                "calling an external function value is not supported on Soroban, because \
+                 Soroban calls functions by name, not by selector. Call the function directly, \
+                 or use 'address.call(abi.encode(\"name\", args...))'"
+                    .to_string(),
+            ));
+            return Err(());
+        }
+
         let call_args = parse_call_args(
             loc,
             call_args,
