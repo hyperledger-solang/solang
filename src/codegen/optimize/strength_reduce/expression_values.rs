@@ -412,15 +412,27 @@ fn multiply_values(
 
                         max_possible.resize(32, if sign == Sign::Minus { u8::MAX } else { 0 });
 
+                        let mut value: Bits = BitArray::new(max_possible.try_into().unwrap());
+
                         if l.known_bits[0..l.bits].all() && r.known_bits[0..r.bits].all() {
                             // constants
                             known_bits.fill(true);
                         } else {
-                            known_bits[top_bit + 1..l.bits].fill(true);
+                            // one above the top bit and higher will be known, unless the result
+                            // may not fit into the type
+                            if top_bit < l.bits {
+                                known_bits[top_bit + 1..l.bits].fill(true);
+                            }
+
+                            // The bits above the type are known to be zero. If they were left
+                            // unknown, get_signed_max_value() would set them, and a positive
+                            // result would be taken for a negative number.
+                            known_bits[l.bits..].fill(true);
+                            value[l.bits..].fill(false);
                         }
 
                         Value {
-                            value: BitArray::new(max_possible.try_into().unwrap()),
+                            value,
                             known_bits,
                             bits: l.bits,
                         }
