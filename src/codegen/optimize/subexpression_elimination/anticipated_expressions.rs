@@ -7,7 +7,7 @@ use crate::codegen::subexpression_elimination::{
 use crate::codegen::Expression;
 use num_rational::BigRational;
 use num_traits::Zero;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The AnticipatedExpression struct manages everything related to traversing the CFG backwards, so
 /// we can perform an anticipated expression analysis.
@@ -131,6 +131,23 @@ impl<'a> AnticipatedExpressions<'a> {
         }
 
         flow
+    }
+
+    /// Check if every path from the entry block to 'block' goes through 'dominator'.
+    pub(super) fn dominates(&self, dominator: usize, block: usize) -> bool {
+        let mut visited = HashSet::new();
+        let mut stack = vec![block];
+        while let Some(block_no) = stack.pop() {
+            if block_no == dominator || !visited.insert(block_no) {
+                continue;
+            }
+            if block_no == 0 {
+                return false;
+            }
+            stack.extend(&self.reverse_dag[block_no]);
+        }
+
+        true
     }
 
     /// This function find the correct block to place the evaluation of the common subexpression

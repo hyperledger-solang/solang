@@ -489,8 +489,7 @@ contract c1 {
          bool e = k>0;
 
         for(int i=1; a-b < 0; i++) {
-            // CHECK: ty:int256 %4.cse_temp = (signed divide %k / (arg #0))
-            // CHECK: ty:int256 %p = ((%1.cse_temp * int256 5) - %4.cse_temp)
+            // CHECK: ty:int256 %p = ((%1.cse_temp * int256 5) - (signed divide %k / (arg #0)))
             int p = (a-b)*5-k/a;
             b++;
             // CHECK: ty:int256 %1.cse_temp = ((arg #0) - %b)
@@ -506,6 +505,7 @@ contract c1 {
         }
 
         do {
+            // CHECK: ty:int256 %4.cse_temp = (signed divide %k / (arg #0))
             // CHECK: ty:int256 %p.170 = ((((arg #0) - %b) * int256 5) - %4.cse_temp)
             int p = (a-b)*5-k/a;
             b++;
