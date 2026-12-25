@@ -382,13 +382,13 @@ block#0 entry:
     br block#2;
 
 block#1 body:
-    uint16 %temp.ssa_ir.6 = uint16(%i) (u)% uint16(3);
-    bool %temp.ssa_ir.5 = uint16(%temp.ssa_ir.6) == uint16(0);
-    cbr bool(%temp.ssa_ir.5) block#5 else block#6;
+    uint16 %temp.ssa_ir.7 = uint16(%i) (u)% uint16(3);
+    bool %temp.ssa_ir.6 = uint16(%temp.ssa_ir.7) == uint16(0);
+    cbr bool(%temp.ssa_ir.6) block#5 else block#6;
 
 block#2 cond:
-    bool %temp.ssa_ir.7 = uint16(%i) (u)< uint16(10);
-    cbr bool(%temp.ssa_ir.7) block#1 else block#4;
+    bool %temp.ssa_ir.8 = uint16(%i) (u)< uint16(10);
+    cbr bool(%temp.ssa_ir.8) block#1 else block#4;
 
 block#3 next:
     uint16 %temp.4 = uint16(%i) + uint16(1);
@@ -396,9 +396,9 @@ block#3 next:
     br block#2;
 
 block#4 endfor:
-    uint64 %temp.ssa_ir.9 = uint64(%n) (u)% uint64(5);
-    uint8 %temp.ssa_ir.8 = (trunc uint64(%temp.ssa_ir.9) to uint8);
-    return uint8(%temp.ssa_ir.8);
+    uint64 %value.temp.5 = uint64(%n) (u)% uint64(5);
+    bool %temp.ssa_ir.9 = uint64(%value.temp.5) (u)<= uint64(5);
+    cbr bool(%temp.ssa_ir.9) block#8 else block#9;
 
 block#5 then:
     uint64 %temp.ssa_ir.11 = (zext uint16(%i) to uint64);
@@ -411,7 +411,14 @@ block#6 else:
     br block#7;
 
 block#7 endif:
-    br block#3;"#,
+    br block#3;
+
+block#8 enum_in_range:
+    uint8 %temp.ssa_ir.12 = (trunc uint64(%value.temp.5) to uint8);
+    return uint8(%temp.ssa_ir.12);
+
+block#9 enum_out_of_range:
+    assert_failure;"#,
     )
 }
 
@@ -1173,7 +1180,7 @@ fn test_external_fn() {
 block#0 entry:
     ptr<struct.vector<uint8>> %buffer = ptr<struct.vector<uint8>>(arg#0);
     uint32 %temp.4 = builtin: ArrayLength(ptr<struct.vector<uint8>>(%buffer));
-    bool %temp.ssa_ir.5 = uint32(40) (u)< uint32(%temp.4);
+    bool %temp.ssa_ir.5 = uint32(40) (u)<= uint32(%temp.4);
     cbr bool(%temp.ssa_ir.5) block#1 else block#2;
 
 block#1 inbounds:

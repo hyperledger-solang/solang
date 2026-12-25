@@ -1123,6 +1123,24 @@ pub fn expression(
             opt,
             target,
         ),
+        ast::Expression::Trunc { loc, to, expr }
+        | ast::Expression::ZeroExt { loc, to, expr }
+        | ast::Expression::Cast { loc, to, expr }
+            if matches!(to, Type::Enum(_)) && matches!(expr.ty(), Type::Uint(_) | Type::Int(_)) =>
+        {
+            checking_enum_conversion(
+                loc,
+                expr,
+                to,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            )
+        }
         ast::Expression::Trunc { loc, to, expr } => Expression::Trunc {
             loc: *loc,
             ty: to.clone(),
@@ -2994,6 +3012,116 @@ fn checking_trunc(
             ty: source_ty,
             var_no: pos,
         }),
+    }
+}
+
+/// Convert an integer to an enum. This reverts if the enum has no such value.
+fn checking_enum_conversion(
+    loc: &pt::Loc,
+    expr: &ast::Expression,
+    ty: &Type,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> Expression {
+    let Type::Enum(enum_no) = ty else {
+        unreachable!("conversion to enum expected");
+    };
+
+    let bits = expr.ty().bits(ns);
+    // Compare as unsigned, so that negative values are out of range too
+    let source_ty = Type::Uint(bits);
+
+    let value = expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
+    let value = if expr.ty() == source_ty {
+        value
+    } else {
+        Expression::Cast {
+            loc: *loc,
+            ty: source_ty.clone(),
+            expr: Box::new(value),
+        }
+    };
+
+    let pos = vartab.temp(
+        &pt::Identifier {
+            name: "value".to_owned(),
+            loc: *loc,
+        },
+        &source_ty,
+    );
+
+    cfg.add(
+        vartab,
+        Instr::Set {
+            loc: *loc,
+            res: pos,
+            expr: value,
+        },
+    );
+
+    let variable = Expression::Variable {
+        loc: *loc,
+        ty: source_ty.clone(),
+        var_no: pos,
+    };
+
+    let in_range = cfg.new_basic_block("enum_in_range".to_string());
+    let out_of_range = cfg.new_basic_block("enum_out_of_range".to_string());
+
+    cfg.add(
+        vartab,
+        Instr::BranchCond {
+            cond: Expression::LessEqual {
+                loc: *loc,
+                signed: false,
+                left: Box::new(variable.clone()),
+                right: Box::new(Expression::NumberLiteral {
+                    loc: *loc,
+                    ty: source_ty,
+                    // the number of values may not fit into the source type, the last value does
+                    value: BigInt::from(ns.enums[*enum_no].values.len().saturating_sub(1)),
+                }),
+            },
+            true_block: in_range,
+            false_block: out_of_range,
+        },
+    );
+
+    cfg.set_basic_block(out_of_range);
+    log_runtime_error(
+        opt.log_runtime_errors,
+        "value is not a member of the enum",
+        *loc,
+        cfg,
+        vartab,
+        ns,
+    );
+    let error = SolidityError::Panic(PanicCode::EnumCastOob);
+    assert_failure(loc, error, ns, cfg, vartab);
+
+    cfg.set_basic_block(in_range);
+
+    match bits.cmp(&ns.enums[*enum_no].ty.bits(ns)) {
+        std::cmp::Ordering::Greater => Expression::Trunc {
+            loc: *loc,
+            ty: ty.clone(),
+            expr: Box::new(variable),
+        },
+        std::cmp::Ordering::Less => Expression::ZeroExt {
+            loc: *loc,
+            ty: ty.clone(),
+            expr: Box::new(variable),
+        },
+        std::cmp::Ordering::Equal => Expression::Cast {
+            loc: *loc,
+            ty: ty.clone(),
+            expr: Box::new(variable),
+        },
     }
 }
 
