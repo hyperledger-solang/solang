@@ -28,6 +28,7 @@ mod dynarray_elemops_int;
 mod dynarray_elemops_struct;
 mod ed25519_verify;
 mod encode_call;
+mod endless_loops;
 mod event_spec;
 mod events;
 mod example_account;

@@ -492,18 +492,19 @@ pub(crate) fn statement(
 
             loops.leave_scope();
 
-            if body_reachable {
-                cfg.set_basic_block(next_block);
+            // The end of the body may not be reachable, but `continue` still goes to next
+            cfg.set_basic_block(next_block);
 
-                if let Some(next) = next {
-                    expression(next, cfg, contract_no, Some(func), ns, vartab, opt, target);
+            let mut next_reachable = true;
 
-                    body_reachable = next.ty() != Type::Unreachable;
-                }
+            if let Some(next) = next {
+                expression(next, cfg, contract_no, Some(func), ns, vartab, opt, target);
 
-                if body_reachable {
-                    cfg.add(vartab, Instr::Branch { block: body_block });
-                }
+                next_reachable = next.ty() != Type::Unreachable;
+            }
+
+            if next_reachable {
+                cfg.add(vartab, Instr::Branch { block: body_block });
             }
 
             let set = vartab.pop_dirty_tracker();
