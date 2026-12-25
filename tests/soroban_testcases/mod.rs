@@ -53,6 +53,7 @@ mod i128_u128;
 mod i256_u256;
 mod keccak256;
 mod liquidity_pool;
+mod loop_conditions;
 mod mappings;
 mod mappings_batch;
 mod mappings_incdec;
