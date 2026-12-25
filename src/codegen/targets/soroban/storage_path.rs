@@ -61,6 +61,15 @@ pub(crate) fn is_descent_storage_expr(e: &ast::Expression) -> bool {
     }
 }
 
+/// Whether a storage `bytes` container can be lowered through the storage
+/// path machinery for a subscript read/write. Besides descent expressions
+/// (struct field, array/mapping element), a plain storage variable works:
+/// its path has no indices, so `path_load`/`path_store` read and write the
+/// root entry directly, using the variable's declared storage type.
+pub(crate) fn is_storage_bytes_path_expr(e: &ast::Expression) -> bool {
+    is_descent_storage_expr(e) || matches!(e, ast::Expression::StorageVariable { .. })
+}
+
 pub(crate) fn root_storage_type(expr: &ast::Expression, ns: &Namespace) -> Option<pt::StorageType> {
     match expr {
         ast::Expression::StorageVariable {

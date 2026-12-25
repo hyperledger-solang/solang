@@ -69,6 +69,7 @@ mod small_ints;
 mod storage;
 mod storage_array;
 mod storage_array_batch;
+mod storage_bytes;
 mod storage_composite_incdec;
 mod string_bytes_conversion;
 mod strings;

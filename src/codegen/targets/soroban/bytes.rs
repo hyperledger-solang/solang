@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::encoding::{soroban_decode_arg, soroban_encode_arg};
-use super::storage_path::{is_descent_storage_expr, lower_storage_path, path_load, path_store};
+use super::storage_path::{is_storage_bytes_path_expr, lower_storage_path, path_load, path_store};
 use super::{load_raw_handle, soroban_host_call};
 use crate::codegen::cfg::ControlFlowGraph;
 use crate::codegen::expression::expression;
@@ -96,7 +96,7 @@ pub(crate) fn soroban_bytes_subscript_read(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> Option<Expression> {
-    if !is_descent_storage_expr(container) {
+    if !is_storage_bytes_path_expr(container) {
         return None;
     }
     let (_, path, storage_type) =
