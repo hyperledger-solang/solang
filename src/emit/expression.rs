@@ -20,6 +20,7 @@ use inkwell::values::{
 use inkwell::{AddressSpace, IntPredicate};
 use num_bigint::Sign;
 use num_traits::ToPrimitive;
+use solang_parser::pt;
 use std::collections::HashMap;
 
 fn emit_or_panic<T>(result: Result<T, BuilderError>, operation: impl Into<String>) -> T {
@@ -37,6 +38,45 @@ fn runtime_helper<'a>(
             CodegenError::missing_runtime_helper(name, operation, bin.ns.target)
         );
     })
+}
+
+/// Emit an explicit division-by-zero check before a raw LLVM div/rem instruction.
+///
+/// LLVM treats division by zero as undefined behaviour, so without this guard the
+/// optimizer may fold away a division whose result is only compared, and the
+/// expected `Panic(0x12)` revert never happens. The wide (>64 bit) paths get
+/// this check from their runtime helpers; the narrow paths need it explicitly.
+fn emit_division_by_zero_guard<'a, T: TargetRuntime<'a> + ?Sized>(
+    target: &T,
+    bin: &Binary<'a>,
+    function: FunctionValue<'a>,
+    divisor: IntValue<'a>,
+    loc: pt::Loc,
+) {
+    let is_zero = emit_or_panic(
+        bin.builder.build_int_compare(
+            IntPredicate::EQ,
+            divisor,
+            divisor.get_type().const_zero(),
+            "divisor_is_zero",
+        ),
+        "emitting division-by-zero guard",
+    );
+
+    let bail_block = bin.context.append_basic_block(function, "div_by_zero");
+    let success_block = bin.context.append_basic_block(function, "div_ok");
+    emit_or_panic(
+        bin.builder
+            .build_conditional_branch(is_zero, bail_block, success_block),
+        "emitting division-by-zero guard",
+    );
+
+    bin.builder.position_at_end(bail_block);
+    bin.log_runtime_error(target, "division by zero".to_string(), Some(loc));
+    let (revert_out, revert_out_len) = bin.panic_data_const(PanicCode::DivisionByZero);
+    target.assert_failure(bin, revert_out, revert_out_len);
+
+    bin.builder.position_at_end(success_block);
 }
 
 fn expect_llvm_entity<T>(
@@ -448,6 +488,7 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
                 }
                 .into()
             } else {
+                emit_division_by_zero_guard(target, bin, function, right, *loc);
                 bin.builder
                     .build_int_unsigned_div(left, right, "")
                     .unwrap_or_else(|err| {
@@ -580,6 +621,7 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
                 }
                 .into()
             } else if bin.ns.target == Target::Solana {
+                emit_division_by_zero_guard(target, bin, function, right, *loc);
                 // no signed div on BPF; do abs udev and then negate if needed
                 let left_negative = bin
                     .builder
@@ -668,6 +710,7 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
                         panic!("{}", CodegenError::llvm_builder("emitting expression", err))
                     })
             } else {
+                emit_division_by_zero_guard(target, bin, function, right, *loc);
                 bin.builder
                     .build_int_signed_div(left, right, "")
                     .unwrap_or_else(|err| {
@@ -800,6 +843,7 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
                 }
                 .into()
             } else {
+                emit_division_by_zero_guard(target, bin, function, right, *loc);
                 bin.builder
                     .build_int_unsigned_rem(left, right, "")
                     .unwrap_or_else(|err| {
@@ -932,6 +976,7 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
                 }
                 .into()
             } else if bin.ns.target == Target::Solana {
+                emit_division_by_zero_guard(target, bin, function, right, *loc);
                 // no signed rem on BPF; do abs udev and then negate if needed
                 let left_negative = bin
                     .builder
@@ -1011,6 +1056,7 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
                         panic!("{}", CodegenError::llvm_builder("emitting expression", err))
                     })
             } else {
+                emit_division_by_zero_guard(target, bin, function, right, *loc);
                 bin.builder
                     .build_int_signed_rem(left, right, "")
                     .unwrap_or_else(|err| {
