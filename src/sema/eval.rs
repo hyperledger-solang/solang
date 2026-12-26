@@ -365,8 +365,28 @@ fn check_term_for_constant_overflow(expr: &Expression, diagnostics: &mut Diagnos
                 }),
                 _,
             ) => {
-                if let Some(diagnostic) = overflow_diagnostic(&result, &ty, &loc) {
-                    diagnostics.push(diagnostic);
+                // Inside unchecked blocks the result wraps around, it is not an error
+                let unchecked = matches!(
+                    expr,
+                    Expression::Add {
+                        unchecked: true,
+                        ..
+                    } | Expression::Subtract {
+                        unchecked: true,
+                        ..
+                    } | Expression::Multiply {
+                        unchecked: true,
+                        ..
+                    } | Expression::Power {
+                        unchecked: true,
+                        ..
+                    }
+                );
+
+                if !unchecked {
+                    if let Some(diagnostic) = overflow_diagnostic(&result, &ty, &loc) {
+                        diagnostics.push(diagnostic);
+                    }
                 }
 
                 return false;
