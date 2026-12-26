@@ -1964,7 +1964,7 @@ pub(super) fn parse_call_args(
 
     let mut res = CallArgs::default();
 
-    for arg in args.values() {
+    for arg in call_args {
         match arg.name.name.as_str() {
             "value" => {
                 if ns.target == Target::Solana {
