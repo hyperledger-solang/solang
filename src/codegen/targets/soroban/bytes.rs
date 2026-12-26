@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::encoding::{soroban_decode_arg, soroban_encode_arg};
-use super::storage_path::{is_descent_storage_expr, lower_storage_path, path_load, path_store};
+use super::storage_path::{
+    is_descent_storage_expr, lower_storage_path, path_load_or_default, path_store,
+};
 use super::{load_raw_handle, soroban_host_call};
 use crate::codegen::cfg::ControlFlowGraph;
 use crate::codegen::expression::expression;
@@ -40,7 +42,7 @@ pub(crate) fn soroban_bytes_push(
 
     let (dest, path, storage_type) =
         lower_storage_path(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let handle = path_load_or_default(&path, &Type::DynamicBytes, &storage_type, cfg, vartab, ns);
     let new_handle = soroban_host_call(
         loc,
         "bytes_push",
@@ -68,7 +70,7 @@ pub(crate) fn soroban_bytes_pop(
 ) -> Expression {
     let (_, path, storage_type) =
         lower_storage_path(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let handle = path_load_or_default(&path, &Type::DynamicBytes, &storage_type, cfg, vartab, ns);
     let new_handle = soroban_host_call(
         loc,
         "bytes_pop",
@@ -101,7 +103,7 @@ pub(crate) fn soroban_bytes_subscript_read(
     }
     let (_, path, storage_type) =
         lower_storage_path(container, cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let handle = path_load_or_default(&path, &Type::DynamicBytes, &storage_type, cfg, vartab, ns);
 
     let idx = expression(index, cfg, contract_no, func, ns, vartab, opt, target);
     let idx_val = soroban_encode_arg(idx.cast(&Type::Uint(32), ns), cfg, vartab, ns);
@@ -137,7 +139,7 @@ pub(crate) fn soroban_storage_bytes_subscript_write(
 ) {
     let (_, path, storage_type) =
         lower_storage_path(container, cfg, contract_no, func, ns, vartab, opt, target);
-    let handle = path_load(&path, &storage_type, cfg, vartab, ns);
+    let handle = path_load_or_default(&path, &Type::DynamicBytes, &storage_type, cfg, vartab, ns);
 
     let idx = expression(index, cfg, contract_no, func, ns, vartab, opt, target);
     let idx_val = soroban_encode_arg(idx.cast(&Type::Uint(32), ns), cfg, vartab, ns);
