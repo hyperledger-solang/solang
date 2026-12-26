@@ -110,6 +110,33 @@ contract C {
 }
 
 #[test]
+fn event_selector_rejected() {
+    assert_one_error_at(
+        r#"contract C {
+    event E(uint256 x);
+
+    function f() public pure returns (bytes32) {
+        return E.selector;
+    }
+}"#,
+        "event selector is not supported on Soroban",
+        "E.selector",
+    );
+
+    assert_one_error_at(
+        r#"event E();
+
+contract C {
+    function f() public pure returns (bytes32) {
+        return E.selector;
+    }
+}"#,
+        "event selector is not supported on Soroban",
+        "E.selector",
+    );
+}
+
+#[test]
 fn call_payload_by_name_still_compiles() {
     let ns = compile_soroban(
         r#"contract C {

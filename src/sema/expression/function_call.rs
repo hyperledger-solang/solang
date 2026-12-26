@@ -250,29 +250,21 @@ pub fn available_super_functions(name: &str, contract_no: usize, ns: &Namespace)
     let mut list = Vec::new();
     let mut signatures = HashSet::new();
 
+    // The bases are visited from the most derived to the most base contract, so the first function
+    // found for a signature is the one super refers to. Only look at the functions declared in each
+    // base: `all_functions` also has the inherited ones, which would hide the overriding function.
     for base_contract_no in ns.contract_bases(contract_no).into_iter().rev() {
         if base_contract_no == contract_no {
             continue;
         }
 
-        list.extend(
-            ns.contracts[base_contract_no]
-                .all_functions
-                .keys()
-                .filter_map(|func_no| {
-                    let func = &ns.functions[*func_no];
+        for func_no in &ns.contracts[base_contract_no].functions {
+            let func = &ns.functions[*func_no];
 
-                    if func.id.name == name && func.has_body {
-                        if func.is_virtual && !signatures.insert(&func.signature) {
-                            None
-                        } else {
-                            Some(*func_no)
-                        }
-                    } else {
-                        None
-                    }
-                }),
-        );
+            if func.id.name == name && func.has_body && signatures.insert(&func.signature) {
+                list.push(*func_no);
+            }
+        }
     }
 
     list
