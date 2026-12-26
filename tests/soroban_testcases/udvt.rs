@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::build_solidity;
+use soroban_sdk::testutils::Logs;
 use soroban_sdk::{FromVal, IntoVal};
 
 #[test]
@@ -57,4 +58,27 @@ fn mapping_with_user_defined_value_type_defaults_to_zero() {
     runtime.invoke_contract(addr, "set", vec![7_u64.into_val(env), 42_u64.into_val(env)]);
     let res = runtime.invoke_contract(addr, "get", vec![7_u64.into_val(env)]);
     assert_eq!(u64::from_val(env, &res), 42);
+}
+
+#[test]
+fn format_unwrapped_user_defined_value_type() {
+    let runtime = build_solidity(
+        r#"type Price is uint64;
+        contract C {
+            function show(uint64 x) public returns (uint64) {
+                Price p = Price.wrap(x);
+                print("price:{}".format(Price.unwrap(p)));
+                return x;
+            }
+        }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+
+    let res = runtime.invoke_contract(addr, "show", vec![42_u64.into_val(env)]);
+    assert_eq!(u64::from_val(env, &res), 42);
+
+    let logs = env.logs().all();
+    assert!(logs[0].contains("price:42"));
 }
