@@ -177,7 +177,7 @@ pub fn expression(
             let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
             let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
             if ty.is_signed_int(ns) {
-                if !*unchecked && ns.target == Target::Soroban {
+                if ns.target == Target::Soroban {
                     let l_no = vartab.temp_anonymous(ty);
                     let r_no = vartab.temp_anonymous(ty);
                     cfg.add(
@@ -210,63 +210,147 @@ pub fn expression(
                     let bits = ty.bits(ns) as usize;
                     let min_val = -(BigInt::one() << (bits - 1));
 
-                    let check_min = cfg.new_basic_block("sdiv_check_min".to_string());
-                    let overflow_block = cfg.new_basic_block("sdiv_overflow".to_string());
-                    let ok_block = cfg.new_basic_block("sdiv_ok".to_string());
+                    if *unchecked {
+                        let res_no = vartab.temp_anonymous(ty);
+                        let check_min = cfg.new_basic_block("usdiv_check_min".to_string());
+                        let wrap_block = cfg.new_basic_block("usdiv_wrap".to_string());
+                        let div_block = cfg.new_basic_block("usdiv_do".to_string());
+                        let done_block = cfg.new_basic_block("usdiv_done".to_string());
 
-                    cfg.add(
-                        vartab,
-                        Instr::BranchCond {
-                            cond: Expression::Equal {
-                                loc: *loc,
-                                left: Box::new(r_var.clone()),
-                                right: Box::new(Expression::NumberLiteral {
+                        vartab.new_dirty_tracker();
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
                                     loc: *loc,
-                                    ty: ty.clone(),
-                                    value: BigInt::from(-1),
-                                }),
+                                    left: Box::new(r_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: BigInt::from(-1),
+                                    }),
+                                },
+                                true_block: check_min,
+                                false_block: div_block,
                             },
-                            true_block: check_min,
-                            false_block: ok_block,
-                        },
-                    );
+                        );
 
-                    cfg.set_basic_block(check_min);
-                    cfg.add(
-                        vartab,
-                        Instr::BranchCond {
-                            cond: Expression::Equal {
+                        cfg.set_basic_block(check_min);
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
+                                    loc: *loc,
+                                    left: Box::new(l_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: min_val.clone(),
+                                    }),
+                                },
+                                true_block: wrap_block,
+                                false_block: div_block,
+                            },
+                        );
+
+                        cfg.set_basic_block(wrap_block);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
                                 loc: *loc,
-                                left: Box::new(l_var.clone()),
-                                right: Box::new(Expression::NumberLiteral {
+                                res: res_no,
+                                expr: Expression::NumberLiteral {
                                     loc: *loc,
                                     ty: ty.clone(),
                                     value: min_val,
-                                }),
+                                },
                             },
-                            true_block: overflow_block,
-                            false_block: ok_block,
-                        },
-                    );
+                        );
+                        cfg.add(vartab, Instr::Branch { block: done_block });
 
-                    cfg.set_basic_block(overflow_block);
-                    log_runtime_error(
-                        opt.log_runtime_errors,
-                        "math overflow",
-                        *loc,
-                        cfg,
-                        vartab,
-                        ns,
-                    );
-                    let error = SolidityError::Panic(PanicCode::MathOverflow);
-                    assert_failure(loc, error, ns, cfg, vartab);
+                        cfg.set_basic_block(div_block);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
+                                loc: *loc,
+                                res: res_no,
+                                expr: Expression::SignedDivide {
+                                    loc: *loc,
+                                    ty: ty.clone(),
+                                    left: Box::new(l_var),
+                                    right: Box::new(r_var),
+                                },
+                            },
+                        );
+                        cfg.add(vartab, Instr::Branch { block: done_block });
 
-                    cfg.set_basic_block(ok_block);
-                    Expression::SignedDivide {
-                        loc: *loc,
-                        ty: ty.clone(),
-                        left: Box::new(l_var),
-                        right: Box::new(r_var),
+                        cfg.set_basic_block(done_block);
+                        cfg.set_phis(done_block, vartab.pop_dirty_tracker());
+
+                        Expression::Variable {
+                            loc: *loc,
+                            ty: ty.clone(),
+                            var_no: res_no,
+                        }
+                    } else {
+                        let check_min = cfg.new_basic_block("sdiv_check_min".to_string());
+                        let overflow_block = cfg.new_basic_block("sdiv_overflow".to_string());
+                        let ok_block = cfg.new_basic_block("sdiv_ok".to_string());
+
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
+                                    loc: *loc,
+                                    left: Box::new(r_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: BigInt::from(-1),
+                                    }),
+                                },
+                                true_block: check_min,
+                                false_block: ok_block,
+                            },
+                        );
+
+                        cfg.set_basic_block(check_min);
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
+                                    loc: *loc,
+                                    left: Box::new(l_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: min_val,
+                                    }),
+                                },
+                                true_block: overflow_block,
+                                false_block: ok_block,
+                            },
+                        );
+
+                        cfg.set_basic_block(overflow_block);
+                        log_runtime_error(
+                            opt.log_runtime_errors,
+                            "math overflow",
+                            *loc,
+                            cfg,
+                            vartab,
+                            ns,
+                        );
+                        let error = SolidityError::Panic(PanicCode::MathOverflow);
+                        assert_failure(loc, error, ns, cfg, vartab);
+
+                        cfg.set_basic_block(ok_block);
+                        Expression::SignedDivide {
+                            loc: *loc,
+                            ty: ty.clone(),
+                            left: Box::new(l_var),
+                            right: Box::new(r_var),
+                        }
                     }
                 } else {
                     Expression::SignedDivide {
