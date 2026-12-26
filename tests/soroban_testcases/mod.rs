@@ -33,6 +33,7 @@ mod events;
 mod example_account;
 mod example_atomic_multiswap;
 mod example_bls_signature;
+mod example_commit_reveal_voting;
 mod example_custom_types;
 mod example_deployer;
 mod example_eth_abi;
