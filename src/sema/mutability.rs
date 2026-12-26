@@ -389,13 +389,22 @@ fn read_expression(expr: &Expression, state: &mut StateCheck) -> bool {
                 | Builtin::MinimumBalance
                 | Builtin::Balance
                 | Builtin::Accounts
-                | Builtin::ContractCode,
+                | Builtin::ContractCode
+                | Builtin::RequireAuth
+                | Builtin::RequireAuthForArgs
+                | Builtin::AuthAsCurrContract
+                | Builtin::ExtendInstanceTtl,
             ..
         } => state.read(loc),
 
         Expression::Builtin {
             loc,
-            kind: Builtin::PayableSend | Builtin::PayableTransfer | Builtin::SelfDestruct,
+            kind:
+                Builtin::PayableSend
+                | Builtin::PayableTransfer
+                | Builtin::SelfDestruct
+                | Builtin::UpdateCurrentContractWasm
+                | Builtin::DeployContract,
             ..
         } => state.write(loc),
         Expression::Builtin {
