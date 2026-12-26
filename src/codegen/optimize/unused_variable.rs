@@ -76,7 +76,9 @@ pub fn should_remove_variable(pos: usize, func: &Function, opt: &Options, ns: &N
     let var = &func.symtable.vars[&pos];
 
     //If the variable has never been read nor assigned, we can remove it right away.
-    if !var.read && !var.assigned {
+    // A reference variable must be kept: writes through it affect the
+    // variable it references, even if it is never read itself.
+    if !var.read && !var.assigned && !var.is_reference(ns) {
         return true;
     }
 

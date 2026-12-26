@@ -1893,6 +1893,26 @@ fn destructure_values(
                     }
                 }
 
+                // Cast each element to the type of the field it is assigned
+                // to. In particular this loads storage (and memory)
+                // references, so a bare storage variable on the right-hand
+                // side contributes its value rather than its slot. A local
+                // variable declared as a storage reference keeps the
+                // reference; assigning into a storage variable itself (whose
+                // type is also a storage reference) loads the value.
+                let keep_storage_ref = matches!(
+                    &fields[i],
+                    DestructureField::VariableDecl(..)
+                        | DestructureField::Expression(Expression::Variable { .. })
+                );
+                let e = match left_tys[i].as_ref() {
+                    Some(ty @ Type::StorageRef(..)) if keep_storage_ref => {
+                        e.cast(&e.loc(), ty, true, ns, diagnostics)?
+                    }
+                    Some(ty) => e.cast(&e.loc(), ty.deref_any(), true, ns, diagnostics)?,
+                    None => e,
+                };
+
                 list.push(e);
             }
 
