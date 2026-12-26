@@ -1473,7 +1473,15 @@ pub(crate) fn soroban_storage_delete(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> bool {
-    if !is_descent_storage_expr(expr) {
+    // The fields of a struct and the elements of a fixed-length array are read from the object in
+    // storage, so there must always be one. Store the default value rather than remove the entry.
+    let is_aggregate = match ty {
+        Type::Struct(StructType::UserDefined(_)) => true,
+        Type::Array(..) => ty.array_length().is_some(),
+        _ => false,
+    };
+
+    if !is_aggregate && !is_descent_storage_expr(expr) {
         return false;
     }
     let (_, path, storage_type) =
@@ -1481,6 +1489,10 @@ pub(crate) fn soroban_storage_delete(
     match path.idxs.last() {
         Some(Idx::Map { .. }) => path_delete_map(&path, &storage_type, cfg, vartab, ns),
         Some(Idx::Field(_) | Idx::Array(_)) => {
+            let def = soroban_default_handle(&expr.loc(), ty, cfg, vartab, ns);
+            path_store(&path, def, &storage_type, cfg, vartab, ns);
+        }
+        None if is_aggregate => {
             let def = soroban_default_handle(&expr.loc(), ty, cfg, vartab, ns);
             path_store(&path, def, &storage_type, cfg, vartab, ns);
         }
