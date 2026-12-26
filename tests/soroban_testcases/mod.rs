@@ -61,6 +61,7 @@ mod mappings_push_pop;
 mod math;
 mod modifiers;
 mod multiple_returns;
+mod nested_array_copy;
 mod nested_structs;
 mod print;
 mod range_checks;
