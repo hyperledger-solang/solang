@@ -389,8 +389,11 @@ fn find_struct_recursion(ns: &mut Namespace) {
 }
 
 pub fn resolve_fields(delay: ResolveFields, file_no: usize, ns: &mut Namespace) {
+    let mut resolved_structs = Vec::new();
+
     // now we can resolve the fields for the structs
     for resolve in delay.structs {
+        resolved_structs.push(resolve.struct_no);
         let (tags, fields) =
             struct_decl(resolve.pt, file_no, &resolve.comments, resolve.contract, ns);
 
@@ -400,6 +403,28 @@ pub fn resolve_fields(delay: ResolveFields, file_no: usize, ns: &mut Namespace) 
 
     // Handle recursive struct fields.
     find_struct_recursion(ns);
+
+    if ns.target == Target::Soroban {
+        for n in &resolved_structs {
+            let notes = ns.structs[*n]
+                .fields
+                .iter()
+                .filter(|f| f.recursive && !f.infinite_size)
+                .map(|field| Note {
+                    loc: field.loc,
+                    message: format!("recursive field '{}'", field.name_as_str()),
+                })
+                .collect::<Vec<_>>();
+
+            if !notes.is_empty() {
+                ns.diagnostics.push(Diagnostic::error_with_notes(
+                    ns.structs[*n].loc,
+                    "recursive structs are not supported on the Soroban target".to_string(),
+                    notes,
+                ));
+            }
+        }
+    }
 
     // Calculate the offset of each field in all the struct types
     struct_offsets(ns);
