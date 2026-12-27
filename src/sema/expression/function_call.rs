@@ -48,6 +48,14 @@ pub(super) fn call_function_type(
 
     let mut function = expression(expr, context, ns, symtable, diagnostics, ResolveTo::Unknown)?;
 
+    if matches!(&function, Expression::Builtin { tys, .. } if tys.is_empty()) {
+        diagnostics.push(Diagnostic::error(
+            *loc,
+            "expression is not a function".to_string(),
+        ));
+        return Err(());
+    }
+
     let mut ty = function.ty();
 
     match ty {
