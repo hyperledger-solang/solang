@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::build_solidity;
 use soroban_sdk::testutils::Events as _;
-use soroban_sdk::{Bytes, BytesN, FromVal, IntoVal, Val, U256};
+use soroban_sdk::{Bytes, BytesN, FromVal, IntoVal, Map, Symbol, Val, U256};
 
 fn bytes_eq(env: &soroban_sdk::Env, result: &Val, expected: &[u8]) -> bool {
     Bytes::from_val(env, result) == Bytes::from_slice(env, expected)
@@ -991,10 +991,19 @@ fn bytes32_event() {
     let events = src.env.events().all();
     assert_eq!(events.len(), 1);
     let (_, topics, data) = events.get(0).unwrap();
-    assert_eq!(topics.len(), 0);
+    // topic[0] = event-name Symbol "H"; no indexed fields.
+    assert_eq!(topics.len(), 1);
+    assert_eq!(
+        Symbol::from_val(&src.env, &topics.get(0).unwrap()),
+        Symbol::new(&src.env, "H")
+    );
+    // Non-indexed fields are packed into Map { value: <bytes32> }.
+    let value = Map::<Symbol, Val>::from_val(&src.env, &data)
+        .get(Symbol::new(&src.env, "value"))
+        .unwrap();
     let mut expected = [0u8; 32];
     expected[31] = 0xAB;
-    assert!(bytes_eq(&src.env, &data, &expected));
+    assert!(bytes_eq(&src.env, &value, &expected));
 }
 
 #[test]
@@ -1009,7 +1018,11 @@ fn bytes_event() {
     let addr = src.contracts.last().unwrap();
     src.invoke_contract(addr, "go", vec![]);
     let (_, _topics, data) = src.env.events().all().get(0).unwrap();
-    assert!(bytes_eq(&src.env, &data, &[1, 2, 3]));
+    // Non-indexed fields are packed into Map { value: <bytes> }.
+    let value = Map::<Symbol, Val>::from_val(&src.env, &data)
+        .get(Symbol::new(&src.env, "value"))
+        .unwrap();
+    assert!(bytes_eq(&src.env, &value, &[1, 2, 3]));
 }
 
 #[test]

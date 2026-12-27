@@ -24,6 +24,25 @@ fn enum_out_of_range_reverts() {
 }
 
 #[test]
+fn enum_cast_from_known_number() {
+    let runtime = build_solidity(
+        r#"contract C {
+            enum E { A, B, C }
+            function f() public pure returns (E) {
+                uint32 x = 1;
+                return E(x);
+            }
+        }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+
+    let res = runtime.invoke_contract(addr, "f", vec![]);
+    assert_eq!(u32::from_val(env, &res), 1);
+}
+
+#[test]
 fn bool_must_be_true_or_false() {
     let runtime = build_solidity(
         r#"contract C {

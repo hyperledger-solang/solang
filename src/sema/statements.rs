@@ -2255,13 +2255,15 @@ fn try_catch(
     ns: &mut Namespace,
     diagnostics: &mut Diagnostics,
 ) -> Result<(Statement, bool), ()> {
-    if ns.target == Target::Solana {
+    if matches!(ns.target, Target::Solana | Target::Soroban) {
         diagnostics.push(Diagnostic::error(
             *loc,
-            "The try-catch statement is not supported on Solana. Please, go to \
-             https://solang.readthedocs.io/en/latest/language/statements.html#try-catch-statement \
-             for more information"
-                .to_string(),
+            format!(
+                "The try-catch statement is not supported on {}. Please, go to \
+                 https://solang.readthedocs.io/en/latest/language/statements.html#try-catch-statement \
+                 for more information",
+                ns.target
+            ),
         ));
         return Err(());
     }

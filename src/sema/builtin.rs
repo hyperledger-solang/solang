@@ -1033,6 +1033,14 @@ pub fn builtin_var(
                     ),
                 ));
             }
+            if ns.target == Target::Soroban && p.builtin == Builtin::Signature {
+                diagnostics.push(Diagnostic::error(
+                    *loc,
+                    String::from(
+                        "'msg.sig' is not available on Soroban, because Soroban calls functions by name, not by selector",
+                    ),
+                ));
+            }
             if ns.target == Target::Solana && p.builtin == Builtin::Sender {
                 diagnostics.push(Diagnostic::error(
                     *loc,
@@ -1290,6 +1298,17 @@ pub(super) fn resolve_namespace_call(
             resolved_args.push(expr);
         }
 
+        // The function name becomes a Soroban Symbol in the auth context,
+        // so it must be known at compile time.
+        if !matches!(resolved_args.get(1), Some(Expression::BytesLiteral { .. })) {
+            diagnostics.push(Diagnostic::error(
+                args.get(1).map_or(*loc, |arg| arg.loc()),
+                "authAsCurrContract function name must be a string literal".to_string(),
+            ));
+
+            return Err(());
+        }
+
         return Ok(Expression::Builtin {
             loc: *loc,
             tys: Vec::new(),
@@ -1321,6 +1340,21 @@ pub(super) fn resolve_namespace_call(
         "encodeCall" => Builtin::AbiEncodeCall,
         _ => unreachable!(),
     };
+
+    if ns.target == Target::Soroban
+        && matches!(
+            builtin,
+            Builtin::AbiEncodeWithSelector | Builtin::AbiEncodeWithSignature
+        )
+    {
+        diagnostics.push(Diagnostic::error(
+            *loc,
+            format!(
+                "'abi.{name}' is not available on Soroban, because Soroban calls functions by name, not by selector. Use 'abi.encodeCall' or 'abi.encode(\"name\", args...)'"
+            ),
+        ));
+        return Err(());
+    }
 
     if builtin == Builtin::AbiDecode {
         if args.len() != 2 {

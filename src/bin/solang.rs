@@ -266,6 +266,12 @@ fn compile(compile_args: &Compile) {
 
         for ns in &mut namespaces {
             for contract_no in 0..ns.contracts.len() {
+                if !contract_names.is_empty()
+                    && !contract_names.contains(ns.contracts[contract_no].id.name.as_str())
+                {
+                    continue;
+                }
+
                 contract_results(
                     contract_no,
                     &compile_args.compiler_output,
