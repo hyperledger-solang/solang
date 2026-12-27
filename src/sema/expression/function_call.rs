@@ -48,6 +48,14 @@ pub(super) fn call_function_type(
 
     let mut function = expression(expr, context, ns, symtable, diagnostics, ResolveTo::Unknown)?;
 
+    if matches!(&function, Expression::Builtin { tys, .. } if tys.is_empty()) {
+        diagnostics.push(Diagnostic::error(
+            *loc,
+            "expression is not a function".to_string(),
+        ));
+        return Err(());
+    }
+
     let mut ty = function.ty();
 
     match ty {
@@ -242,29 +250,21 @@ pub fn available_super_functions(name: &str, contract_no: usize, ns: &Namespace)
     let mut list = Vec::new();
     let mut signatures = HashSet::new();
 
+    // The bases are visited from the most derived to the most base contract, so the first function
+    // found for a signature is the one super refers to. Only look at the functions declared in each
+    // base: `all_functions` also has the inherited ones, which would hide the overriding function.
     for base_contract_no in ns.contract_bases(contract_no).into_iter().rev() {
         if base_contract_no == contract_no {
             continue;
         }
 
-        list.extend(
-            ns.contracts[base_contract_no]
-                .all_functions
-                .keys()
-                .filter_map(|func_no| {
-                    let func = &ns.functions[*func_no];
+        for func_no in &ns.contracts[base_contract_no].functions {
+            let func = &ns.functions[*func_no];
 
-                    if func.id.name == name && func.has_body {
-                        if func.is_virtual && !signatures.insert(&func.signature) {
-                            None
-                        } else {
-                            Some(*func_no)
-                        }
-                    } else {
-                        None
-                    }
-                }),
-        );
+            if func.id.name == name && func.has_body && signatures.insert(&func.signature) {
+                list.push(*func_no);
+            }
+        }
     }
 
     list
@@ -1199,8 +1199,9 @@ fn try_type_method(
         }
 
         Type::Array(..) | Type::DynamicBytes if var_ty.is_dynamic(ns) => {
+            let deref_ty = var_ty.deref_any();
             if func.name == "push" {
-                let elem_ty = var_ty.array_elem();
+                let elem_ty = deref_ty.array_elem();
 
                 let val = match args.len() {
                     0 => {
@@ -1248,7 +1249,7 @@ fn try_type_method(
                     return Err(());
                 }
 
-                let elem_ty = match &var_ty {
+                let elem_ty = match deref_ty {
                     Type::Array(ty, _) => ty,
                     Type::DynamicBytes => &Type::Uint(8),
                     _ => unreachable!(),
@@ -1972,7 +1973,7 @@ pub(super) fn parse_call_args(
 
     let mut res = CallArgs::default();
 
-    for arg in args.values() {
+    for arg in call_args {
         match arg.name.name.as_str() {
             "value" => {
                 if ns.target == Target::Solana {

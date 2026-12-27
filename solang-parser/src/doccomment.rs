@@ -129,9 +129,9 @@ pub fn parse_doccomments(comments: &[Comment], start: usize, end: usize) -> Vec<
                 let leading = line.chars().take_while(|ch| ch.is_whitespace()).count();
 
                 single_tags.push(DocCommentTag {
-                    tag_offset: start_offset + start_offset + leading,
+                    tag_offset: start_offset + leading,
                     tag: String::from("notice"),
-                    value_offset: start_offset + start_offset + leading,
+                    value_offset: start_offset + leading,
                     value: line.trim().to_owned(),
                 });
             }
@@ -264,5 +264,34 @@ contract Test {
         ];
 
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn untagged_offsets() {
+        for (src, value) in [
+            (
+                "// SPDX-License-Identifier: MIT\n\n/// Some doc comment\ncontract Counter {}",
+                "Some doc comment",
+            ),
+            (
+                "pragma solidity ^0.8.19;\n/**\n * Some block comment\n */\ncontract Counter {}",
+                "Some block comment",
+            ),
+        ] {
+            let (_, comments) = crate::parse(src, 0).unwrap();
+            let parsed = parse_doccomments(&comments, 0, src.len());
+            assert_eq!(parsed.len(), 1);
+
+            let offset = src.find(value).unwrap();
+            assert_eq!(
+                parsed[0].comments(),
+                [&DocCommentTag {
+                    tag: "notice".into(),
+                    tag_offset: offset,
+                    value: value.into(),
+                    value_offset: offset,
+                }]
+            );
+        }
     }
 }

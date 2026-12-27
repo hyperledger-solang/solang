@@ -210,6 +210,43 @@ fn bool_roundtrip() {
 }
 
 #[test]
+fn break_and_continue_after_nested_do_while() {
+    // `j++` in the condition makes a wrong jump return a wrong value instead of looping forever
+    let runtime = build_solidity(
+        r#"contract math {
+        function stop() public returns (uint64) {
+            uint64 n = 0;
+            for (uint64 i = 0; i < 5; i++) {
+                uint64 j = 0;
+                do { j++; } while (j < 2);
+                if (i == 2 && j++ == 2) break;
+                n += 1;
+            }
+            return n;
+        }
+        function skip() public returns (uint64) {
+            uint64 n = 0;
+            for (uint64 i = 0; i < 5; i++) {
+                uint64 j = 0;
+                do { j++; } while (j < 2);
+                if (i == 2 && j++ == 2) continue;
+                n += 1;
+            }
+            return n;
+        }
+    }"#,
+        |_| {},
+    );
+
+    let addr = runtime.contracts.last().unwrap();
+
+    for (name, expected) in [("stop", 2_u64), ("skip", 4)] {
+        let res = runtime.invoke_contract(addr, name, vec![]);
+        assert_eq!(u64::from_val(&runtime.env, &res), expected, "{name}");
+    }
+}
+
+#[test]
 fn u32_roundtrip() {
     let runtime = build_solidity(
         r#"
