@@ -801,6 +801,7 @@ impl<'a> Builder<'a> {
                 ty,
                 left,
                 right,
+                ..
             } => {
                 self.hovers.push((
                     loc.file_no(),

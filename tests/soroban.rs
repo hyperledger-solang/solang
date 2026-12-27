@@ -53,6 +53,36 @@ fn build_wasm(src: &str) -> (Vec<u8>, Namespace) {
     (wasm[0].0.clone(), ns)
 }
 
+pub fn compile_target(src: &str, target: Target) -> Namespace {
+    let tmp_file = OsStr::new("test.sol");
+    let mut cache = FileResolver::default();
+    cache.set_file_contents(tmp_file.to_str().unwrap(), src.to_string());
+    let opt = inkwell::OptimizationLevel::Default;
+
+    let (_, ns) = compile(
+        tmp_file,
+        &mut cache,
+        target,
+        &Options {
+            opt_level: opt.into(),
+            log_runtime_errors: true,
+            log_prints: true,
+            #[cfg(feature = "wasm_opt")]
+            wasm_opt: Some(contract_build::OptimizationPasses::Z),
+            soroban_version: None,
+            ..Default::default()
+        },
+        std::vec!["unknown".to_string()],
+        "0.0.1",
+    );
+
+    ns
+}
+
+pub fn compile_soroban(src: &str) -> Namespace {
+    compile_target(src, Target::Soroban)
+}
+
 impl SorobanEnv {
     pub fn new() -> Self {
         Self {
