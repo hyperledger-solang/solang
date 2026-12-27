@@ -689,6 +689,12 @@ fn event_selector(
                     "anonymous event has no selector".into(),
                 ));
                 Err(())
+            } else if ns.target == Target::Soroban {
+                diagnostics.push(Diagnostic::error(
+                    *loc,
+                    "event selector is not supported on Soroban".into(),
+                ));
+                Err(())
             } else {
                 Ok(Some(Expression::EventSelector {
                     loc: *loc,
