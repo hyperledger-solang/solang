@@ -170,3 +170,25 @@ fn event_field_name_over_30_chars_is_rejected() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn extend_ttl_on_instance_storage_is_rejected() {
+    let ns = compile_soroban(
+        r#"contract C {
+            uint64 instance x = 1;
+            function f() public view returns (int64) {
+                return x.extendTtl(100, 200);
+            }
+        }"#,
+    );
+    let errors: Vec<_> = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "Calling extendTtl() on instance storage is not allowed. Use `extendInstanceTtl()` instead."
+    );
+}

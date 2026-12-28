@@ -33,7 +33,9 @@ pub(super) fn format_string<'a, T: TargetRuntime<'a> + ?Sized>(
                 unreachable!();
             }
         } else {
-            match arg.ty() {
+            // P.unwrap(x) is lowered to just x in codegen, so the argument can
+            // still have a user defined type; format it as its underlying type
+            match arg.ty().unwrap_user_type(bin.ns) {
                 // bool: "true" or "false"
                 Type::Bool => bin.context.i32_type().const_int(5, false),
                 // hex encode bytes
@@ -127,7 +129,7 @@ pub(super) fn format_string<'a, T: TargetRuntime<'a> + ?Sized>(
         } else {
             let val =
                 evaluated_arg[i].unwrap_or_else(|| expression(target, bin, arg, vartab, function));
-            let arg_ty = arg.ty();
+            let arg_ty = arg.ty().unwrap_user_type(bin.ns);
 
             match arg_ty {
                 Type::Bool => {

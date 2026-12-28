@@ -474,6 +474,10 @@ impl<'a> AvailableExpressionSet<'a> {
             cst.check_variable_available(&expr_type_1, &rebuilt_expr)
         {
             regen_var
+        } else if left_id == right_id {
+            // Both orders are the same expression, and the lookup above has just marked it as
+            // instantiated. A second lookup would return the variable being assigned.
+            rebuilt_expr
         } else if let Some(regen_var) = cst.check_variable_available(&expr_type_2, &rebuilt_expr) {
             regen_var
         } else {
