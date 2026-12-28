@@ -20,6 +20,7 @@ mod composite_arrays;
 mod composite_bytes;
 mod constant_folding_unchecked;
 mod constructor;
+mod contract_name_length;
 mod contract_types;
 mod cross_contract_calls;
 mod custom_errors;
