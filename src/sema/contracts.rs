@@ -89,6 +89,7 @@ pub fn resolve(contracts: &[ContractDefinition], file_no: usize, ns: &mut ast::N
     for contract in contracts {
         let contract_no = contract.contract_no;
 
+        check_contract_name_length(contract_no, ns);
         check_inheritance(contract_no, ns);
         mangle_function_names(contract_no, ns);
         verify_unique_selector(contract_no, ns);
@@ -106,6 +107,24 @@ pub fn resolve(contracts: &[ContractDefinition], file_no: usize, ns: &mut ast::N
         for contract in contracts {
             check_base_args(contract.contract_no, ns);
         }
+    }
+}
+
+/// The contract name is used as the file name of the object file and of the build output, so
+/// it has to leave room for the extensions within the 255 byte limit of common file systems.
+const MAX_CONTRACT_NAME_LENGTH: usize = 200;
+
+fn check_contract_name_length(contract_no: usize, ns: &mut ast::Namespace) {
+    let contract = &ns.contracts[contract_no];
+
+    if contract.is_concrete() && contract.id.name.len() > MAX_CONTRACT_NAME_LENGTH {
+        let message = format!(
+            "contract name is {} bytes long, the maximum is {MAX_CONTRACT_NAME_LENGTH}",
+            contract.id.name.len()
+        );
+
+        ns.diagnostics
+            .push(ast::Diagnostic::error(contract.id.loc, message));
     }
 }
 
