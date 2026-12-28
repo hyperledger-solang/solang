@@ -259,3 +259,34 @@ fn modifier_keeps_tuple_spec() {
         other => panic!("expected one tuple output, got {other:?}"),
     }
 }
+
+#[test]
+fn multi_return_emits_struct_spec_entries() {
+    let (wasm, _) = build_wasm(
+        r#"contract test {
+        struct Inner { uint32 x; }
+        struct Outer { Inner inner; uint64 y; }
+
+        function pair() public pure returns (Outer memory, uint64) {
+            return (Outer(Inner(1), 2), 3);
+        }
+    }"#,
+    );
+
+    let mut udt_names = std::vec::Vec::new();
+    for payload in wasmparser::Parser::new(0).parse_all(&wasm) {
+        if let wasmparser::Payload::CustomSection(c) = payload.unwrap() {
+            if c.name() == "contractspecv0" {
+                let mut reader = Limited::new(c.data(), Limits::none());
+                for entry in ScSpecEntry::read_xdr_iter(&mut reader) {
+                    if let ScSpecEntry::UdtStructV0(s) = entry.unwrap() {
+                        udt_names.push(s.name.to_utf8_string_lossy());
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(udt_names.contains(&"Outer".to_string()), "{udt_names:?}");
+    assert!(udt_names.contains(&"Inner".to_string()), "{udt_names:?}");
+}
