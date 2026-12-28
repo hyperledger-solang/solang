@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::build_solidity;
-use soroban_sdk::{IntoVal, Val};
+use soroban_sdk::{FromVal, IntoVal, Val};
 
 #[test]
 fn math() {
@@ -210,6 +210,43 @@ fn bool_roundtrip() {
 }
 
 #[test]
+fn break_and_continue_after_nested_do_while() {
+    // `j++` in the condition makes a wrong jump return a wrong value instead of looping forever
+    let runtime = build_solidity(
+        r#"contract math {
+        function stop() public returns (uint64) {
+            uint64 n = 0;
+            for (uint64 i = 0; i < 5; i++) {
+                uint64 j = 0;
+                do { j++; } while (j < 2);
+                if (i == 2 && j++ == 2) break;
+                n += 1;
+            }
+            return n;
+        }
+        function skip() public returns (uint64) {
+            uint64 n = 0;
+            for (uint64 i = 0; i < 5; i++) {
+                uint64 j = 0;
+                do { j++; } while (j < 2);
+                if (i == 2 && j++ == 2) continue;
+                n += 1;
+            }
+            return n;
+        }
+    }"#,
+        |_| {},
+    );
+
+    let addr = runtime.contracts.last().unwrap();
+
+    for (name, expected) in [("stop", 2_u64), ("skip", 4)] {
+        let res = runtime.invoke_contract(addr, name, vec![]);
+        assert_eq!(u64::from_val(&runtime.env, &res), expected, "{name}");
+    }
+}
+
+#[test]
 fn u32_roundtrip() {
     let runtime = build_solidity(
         r#"
@@ -406,4 +443,42 @@ fn i64_ops() {
     let res = runtime.invoke_contract(addr, "mod", vec![a, b]);
     let expected: Val = (1_i64).into_val(&runtime.env);
     assert!(expected.shallow_eq(&res));
+}
+
+#[test]
+fn commutative_op_on_same_operand() {
+    let runtime = build_solidity(
+        r#"contract math {
+        function area(uint64 side) public returns (uint64) {
+            uint64 a = side * side;
+            return a;
+        }
+        function doubled(uint64 x) public returns (uint64) {
+            x = x + x;
+            return x;
+        }
+        function area_twice(uint64 side) public returns (uint64) {
+            uint64 a = side * side;
+            uint64 b = side * side;
+            return a + b;
+        }
+        function square_i128(int128 x) public returns (int128) {
+            int128 y = x * x;
+            return y;
+        }
+    }"#,
+        |_| {},
+    );
+
+    let addr = runtime.contracts.last().unwrap();
+    let five: Val = 5_u64.into_val(&runtime.env);
+
+    for (name, expected) in [("area", 25_u64), ("doubled", 10), ("area_twice", 50)] {
+        let res = runtime.invoke_contract(addr, name, vec![five]);
+        assert_eq!(u64::from_val(&runtime.env, &res), expected, "{name}");
+    }
+
+    let arg: Val = (-12_i128).into_val(&runtime.env);
+    let res = runtime.invoke_contract(addr, "square_i128", vec![arg]);
+    assert_eq!(i128::from_val(&runtime.env, &res), 144);
 }

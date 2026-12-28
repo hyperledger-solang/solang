@@ -1717,10 +1717,9 @@ pub(crate) fn soroban_address_compare(
     loc: &pt::Loc,
     left: Expression,
     right: Expression,
-    equal: bool,
     cfg: &mut ControlFlowGraph,
     vartab: &mut Vartable,
-) -> Expression {
+) -> (Expression, Expression) {
     let ordering = soroban_host_call(
         loc,
         "obj_cmp",
@@ -1737,19 +1736,7 @@ pub(crate) fn soroban_address_compare(
         value: BigInt::zero(),
     };
 
-    if equal {
-        Expression::Equal {
-            loc: *loc,
-            left: Box::new(ordering),
-            right: Box::new(zero),
-        }
-    } else {
-        Expression::NotEqual {
-            loc: *loc,
-            left: Box::new(ordering),
-            right: Box::new(zero),
-        }
-    }
+    (ordering, zero)
 }
 
 pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace) {
