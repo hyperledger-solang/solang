@@ -1753,14 +1753,17 @@ pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace
 }
 
 /// The event spec (`ScSpecEventV0`) stores the event name as a `Symbol`
-/// (`StringM<32>`) and each field name as a `StringM<30>`. Names that overflow
-/// those limits would panic the XDR encoder in `emit_event_spec_entries`, so
-/// reject them here with a normal compiler error instead.
+/// (`StringM<32>`), each field name as a `StringM<30>` and the fields as a
+/// `VecM<_, 50>`. Events that overflow those limits would panic the XDR encoder
+/// in `emit_event_spec_entries`, so reject them here with a normal compiler
+/// error instead.
 pub(super) fn validate_events(ns: &mut Namespace) {
     // The Symbol limit for an event name.
     const EVENT_NAME_MAX: usize = 32;
     // The `StringM<30>` limit for an event field name.
     const EVENT_FIELD_NAME_MAX: usize = 30;
+    // The `VecM<_, 50>` limit for the fields of an event.
+    const EVENT_FIELDS_MAX: usize = 50;
 
     let mut diagnostics = Vec::new();
 
@@ -1773,6 +1776,18 @@ pub(super) fn validate_events(ns: &mut Namespace) {
                     event.id.name,
                     event.id.name.len(),
                     EVENT_NAME_MAX
+                ),
+            ));
+        }
+
+        if event.fields.len() > EVENT_FIELDS_MAX {
+            diagnostics.push(Diagnostic::error(
+                event.id.loc,
+                format!(
+                    "Soroban event '{}' has {} fields, which exceeds the limit of {}",
+                    event.id.name,
+                    event.fields.len(),
+                    EVENT_FIELDS_MAX
                 ),
             ));
         }

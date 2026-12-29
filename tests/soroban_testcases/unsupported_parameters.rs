@@ -225,3 +225,37 @@ fn extend_ttl_on_non_state_variable_is_rejected() {
         );
     }
 }
+
+// https://github.com/hyperledger-solang/solang/issues/2295
+#[test]
+fn event_with_over_50_fields_is_rejected() {
+    for (count, rejected) in [(50, false), (51, true)] {
+        let fields = (0..count)
+            .map(|i| format!("uint64 f{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let args = vec!["1"; count].join(", ");
+        let ns = compile_soroban(&format!(
+            "contract test {{
+    event E({fields});
+    function go() public {{ emit E({args}); }}
+}}"
+        ));
+
+        let errors = ns
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.level == Level::Error)
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>();
+
+        if rejected {
+            assert_eq!(
+                errors,
+                ["Soroban event 'E' has 51 fields, which exceeds the limit of 50"]
+            );
+        } else {
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+    }
+}
