@@ -149,6 +149,7 @@ fn convert_diagnostic(
     .with_message(msg.message.to_owned());
 
     let mut labels = Vec::new();
+    let mut notes = Vec::new();
 
     if let Loc::File(file_no, start, end) = msg.loc {
         labels.push(diagnostic::Label::primary(file_id[&file_no], start..end));
@@ -161,15 +162,12 @@ fn convert_diagnostic(
                     .with_message(note.message.to_owned()),
             );
         } else {
-            unreachable!("note without file position");
+            // nothing to label (e.g. a builtin has no source), so print it as a plain note
+            notes.push(note.message.to_owned());
         }
     }
 
-    if labels.is_empty() {
-        diagnostic
-    } else {
-        diagnostic.with_labels(labels)
-    }
+    diagnostic.with_labels(labels).with_notes(notes)
 }
 
 impl Namespace {
@@ -310,5 +308,27 @@ impl term::termcolor::WriteColor for RawBuffer {
 
     fn reset(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_without_file_position() {
+        let msg = Diagnostic::warning_with_note(
+            Loc::File(0, 10, 20),
+            "foo is already defined".into(),
+            Loc::Builtin,
+            "location of previous definition".into(),
+        );
+
+        let file_id = HashMap::from([(0, 0)]);
+
+        let diagnostic = convert_diagnostic(&msg, &file_id);
+
+        assert_eq!(diagnostic.labels.len(), 1);
+        assert_eq!(diagnostic.notes, vec!["location of previous definition"]);
     }
 }

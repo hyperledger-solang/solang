@@ -134,7 +134,8 @@ fn add_file(cache: &mut FileResolver, path: &Path, target: Target) -> io::Result
         if line.starts_with("import") {
             if let (Some(start), Some(end)) = (line.find('"'), line.rfind('"')) {
                 let file = &line[start + 1..end];
-                if !file.is_empty() && file != "solana" {
+                // "solana", "polkadot" and "soroban" are builtin imports, not files
+                if !matches!(file, "" | "solana" | "polkadot" | "soroban") {
                     let mut import_path = path.parent().unwrap().to_path_buf();
                     import_path.push(file);
                     println!("adding import {}", import_path.display());

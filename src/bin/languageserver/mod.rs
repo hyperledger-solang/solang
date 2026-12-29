@@ -278,23 +278,26 @@ impl SolangServer {
                     }
                 };
 
-                let related_information = if diag.notes.is_empty() {
-                    None
-                } else {
-                    Some(
-                        diag.notes
-                            .iter()
-                            .map(|note| DiagnosticRelatedInformation {
-                                message: note.message.to_string(),
-                                location: Location {
-                                    uri: Url::from_file_path(&ns.files[note.loc.file_no()].path)
-                                        .unwrap(),
-                                    range: loc_to_range(&note.loc, &ns.files[ns.top_file_no()]),
-                                },
-                            })
-                            .collect(),
-                    )
-                };
+                // LSP related information must point at a location, so skip notes
+                // that have none (builtins have no source)
+                let related_information: Vec<_> = diag
+                    .notes
+                    .iter()
+                    .filter_map(|note| {
+                        let file_no = note.loc.try_file_no()?;
+
+                        Some(DiagnosticRelatedInformation {
+                            message: note.message.to_string(),
+                            location: Location {
+                                uri: Url::from_file_path(&ns.files[file_no].path).unwrap(),
+                                range: loc_to_range(&note.loc, &ns.files[ns.top_file_no()]),
+                            },
+                        })
+                    })
+                    .collect();
+
+                let related_information =
+                    (!related_information.is_empty()).then_some(related_information);
 
                 let range = loc_to_range(&diag.loc, &ns.files[ns.top_file_no()]);
 
