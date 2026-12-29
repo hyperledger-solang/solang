@@ -1292,6 +1292,41 @@ impl Namespace {
     }
 }
 
+/// Does this expression have side effects, regardless of its operands?
+fn has_side_effects(exp: &ast::Expression) -> bool {
+    matches!(
+        exp,
+        ast::Expression::InternalFunctionCall { .. }
+            | ast::Expression::ExternalFunctionCall { .. }
+            | ast::Expression::ExternalFunctionCallRaw { .. }
+            | ast::Expression::Constructor { .. }
+            | ast::Expression::Assign { .. }
+            | ast::Expression::Builtin {
+                kind: ast::Builtin::PayableSend
+                    | ast::Builtin::ArrayPush
+                    | ast::Builtin::ArrayPop
+                    // PayableTransfer, Revert, Require and SelfDestruct do not occur inside an expression
+                    // for they return no value. They should not bother the unused variable elimination.
+                    | ast::Builtin::PayableTransfer
+                    | ast::Builtin::Require
+                    | ast::Builtin::SelfDestruct
+                    | ast::Builtin::WriteInt8
+                    | ast::Builtin::WriteInt16LE
+                    | ast::Builtin::WriteInt32LE
+                    | ast::Builtin::WriteInt64LE
+                    | ast::Builtin::WriteInt128LE
+                    | ast::Builtin::WriteInt256LE
+                    | ast::Builtin::WriteUint16LE
+                    | ast::Builtin::WriteUint32LE
+                    | ast::Builtin::WriteUint64LE
+                    | ast::Builtin::WriteUint128LE
+                    | ast::Builtin::WriteUint256LE
+                    | ast::Builtin::WriteAddress,
+                ..
+            }
+    )
+}
+
 /// This function looks for expressions that have side effects during code execution and
 /// processes them.
 /// They must be added to the cfg event if we remove the assignment
@@ -1299,51 +1334,34 @@ pub fn process_side_effects_expressions(
     exp: &ast::Expression,
     ctx: &mut SideEffectsCheckParameters,
 ) -> bool {
-    match &exp {
-        ast::Expression::InternalFunctionCall { .. }
-        | ast::Expression::ExternalFunctionCall { .. }
-        | ast::Expression::ExternalFunctionCallRaw { .. }
-        | ast::Expression::Constructor { .. }
-        | ast::Expression::Assign { .. } => {
-            let _ = expression(
-                exp,
-                ctx.cfg,
-                ctx.contract_no,
-                ctx.func,
-                ctx.ns,
-                ctx.vartab,
-                ctx.opt,
-                ctx.target,
-            );
-            false
+    let process = match exp {
+        // The operands of these are not always evaluated, so they cannot be processed on their
+        // own. If there is any side effect, keep the whole expression.
+        ast::Expression::And { .. }
+        | ast::Expression::Or { .. }
+        | ast::Expression::ConditionalOperator { .. } => {
+            let mut found = false;
+            exp.recurse(&mut found, |exp, found| {
+                *found |= has_side_effects(exp);
+                !*found
+            });
+            found
         }
+        _ => has_side_effects(exp),
+    };
 
-        ast::Expression::Builtin {
-            kind: ast::Builtin::PayableSend
-            | ast::Builtin::ArrayPush
-            | ast::Builtin::ArrayPop
-            // PayableTransfer, Revert, Require and SelfDestruct do not occur inside an expression
-            // for they return no value. They should not bother the unused variable elimination.
-            | ast::Builtin::PayableTransfer
-            | ast::Builtin::Require
-            | ast::Builtin::SelfDestruct
-            | ast::Builtin::WriteInt8
-            | ast::Builtin::WriteInt16LE
-            | ast::Builtin::WriteInt32LE
-            | ast::Builtin::WriteInt64LE
-            | ast::Builtin::WriteInt128LE
-            | ast::Builtin::WriteInt256LE
-            | ast::Builtin::WriteUint16LE
-            | ast::Builtin::WriteUint32LE
-            | ast::Builtin::WriteUint64LE
-            | ast::Builtin::WriteUint128LE
-            | ast::Builtin::WriteUint256LE
-            | ast::Builtin::WriteAddress, ..
-        } =>  {
-                let _ = expression(exp, ctx.cfg, ctx.contract_no, ctx.func, ctx.ns, ctx.vartab, ctx.opt, ctx.target);
-                false
-        },
-
-        _ => true,
+    if process {
+        let _ = expression(
+            exp,
+            ctx.cfg,
+            ctx.contract_no,
+            ctx.func,
+            ctx.ns,
+            ctx.vartab,
+            ctx.opt,
+            ctx.target,
+        );
     }
+
+    !process
 }
