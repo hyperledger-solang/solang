@@ -544,9 +544,7 @@ pub fn dead_storage(cfg: &mut ControlFlowGraph, _ns: &mut Namespace) {
                             if expression_compare(storage, vars, expr, &def_vars, cfg, &block_vars)
                                 != ExpressionCmp::NotEqual
                             {
-                                if let Some(entry) = redundant_stores.get_mut(def) {
-                                    *entry = false;
-                                }
+                                redundant_stores.insert(*def, false);
                             }
                         }
                     }
@@ -558,9 +556,7 @@ pub fn dead_storage(cfg: &mut ControlFlowGraph, _ns: &mut Namespace) {
                         if expression_compare(storage, vars, expr, &def_vars, cfg, &block_vars)
                             != ExpressionCmp::NotEqual
                         {
-                            if let Some(entry) = redundant_stores.get_mut(def) {
-                                *entry = false;
-                            }
+                            redundant_stores.insert(*def, false);
                         }
                     }
                 }
