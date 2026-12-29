@@ -107,6 +107,74 @@ fn external_function_return_is_rejected() {
 }
 
 #[test]
+fn struct_with_external_function_parameter_is_rejected() {
+    let ns = compile_soroban(
+        r#"contract C {
+    struct S { function() external f; }
+    function g(S memory s) public pure returns (uint64) { return 1; }
+}"#,
+    );
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "type 'struct C.S memory' is not supported as a Soroban external function parameter"
+    );
+}
+
+#[test]
+fn struct_with_external_function_return_is_rejected() {
+    let ns = compile_soroban(
+        r#"contract C {
+    struct S { function() external f; }
+    function h() external {}
+    function g() public view returns (S memory) { return S(this.h); }
+}"#,
+    );
+    let errors = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "type 'struct C.S memory' is not supported as a Soroban external function return value"
+    );
+}
+
+#[test]
+fn nested_struct_and_array_with_function_type_are_rejected() {
+    let ns = compile_soroban(
+        r#"contract C {
+    struct Inner { function() external f; }
+    struct Outer { Inner inner; }
+    function a(Outer memory o) public pure returns (uint64) { return 1; }
+    function b(Inner[] memory xs) public pure returns (uint64) { return 1; }
+    function c(function() external[] memory fns) public pure returns (uint64) { return 1; }
+}"#,
+    );
+    let errors: Vec<_> = ns
+        .diagnostics
+        .iter()
+        .filter(|d| d.level == Level::Error)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        errors,
+        vec![
+            "type 'struct C.Outer memory' is not supported as a Soroban external function parameter",
+            "type 'struct C.Inner[] memory' is not supported as a Soroban external function parameter",
+            "type 'function() external[] memory' is not supported as a Soroban external function parameter",
+        ]
+    );
+}
+
+#[test]
 fn event_parameters_are_not_validated() {
     let ns = compile_soroban(
         r#"contract test {
