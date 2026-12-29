@@ -1242,7 +1242,7 @@ pub fn expression(
                 && matches!(**expr, ast::Expression::ArrayLiteral { .. }) =>
         {
             let codegen_expr = expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
-            array_literal_to_memory_array(loc, &codegen_expr, to, cfg, vartab)
+            array_literal_to_memory_array(loc, &codegen_expr, to, cfg, vartab, ns)
         }
         ast::Expression::Cast { loc, to, expr } => {
             if expr.ty() == Type::Rational {
@@ -3288,6 +3288,16 @@ pub fn assign_single(
             }
 
             let left_ty = left.ty();
+
+            let copy_value = !left_ty.is_contract_storage()
+                && cfg_right.ty().deref_memory().is_fixed_reference_type(ns);
+
+            let cfg_right = if copy_value {
+                load_fixed_reference(cfg_right, ns)
+            } else {
+                cfg_right
+            };
+
             let ty = cfg_right.ty();
 
             let pos = vartab.temp_anonymous(&ty);
@@ -3300,17 +3310,6 @@ pub fn assign_single(
             };
 
             let dest = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-
-            let cfg_right =
-                if !left_ty.is_contract_storage() && cfg_right.ty().is_fixed_reference_type(ns) {
-                    Expression::Load {
-                        loc: pt::Loc::Codegen,
-                        ty: cfg_right.ty(),
-                        expr: Box::new(cfg_right),
-                    }
-                } else {
-                    cfg_right
-                };
 
             cfg.add(
                 vartab,
@@ -3375,7 +3374,18 @@ pub fn assign_single(
                         vartab,
                         ns,
                     );
-                    cfg.add(vartab, Instr::Store { dest, data });
+                    cfg.add(
+                        vartab,
+                        Instr::Store {
+                            dest: dest.clone(),
+                            data,
+                        },
+                    );
+
+                    if copy_value {
+                        // The value of the assignment is a reference to the copy
+                        return dest;
+                    }
                 }
                 _ => unreachable!(),
             }
@@ -4470,12 +4480,30 @@ pub fn load_storage(
     target.lower_load_storage(var, cfg, vartab, ns)
 }
 
+/// Structs and fixed-length arrays are stored by value in memory, and an expression of such a type is a
+/// pointer to it. Load the value, so that it can be stored somewhere else. If the expression is an element
+/// of an array or a member of a struct, then its type is a reference.
+fn load_fixed_reference(expr: Expression, ns: &Namespace) -> Expression {
+    let ty = expr.ty().deref_memory().clone();
+
+    if ty.is_fixed_reference_type(ns) {
+        Expression::Load {
+            loc: pt::Loc::Codegen,
+            ty,
+            expr: Box::new(expr),
+        }
+    } else {
+        expr
+    }
+}
+
 fn array_literal_to_memory_array(
     loc: &pt::Loc,
     expr: &Expression,
     ty: &Type,
     cfg: &mut ControlFlowGraph,
     vartab: &mut Vartable,
+    ns: &Namespace,
 ) -> Expression {
     let memory_array = vartab.temp_anonymous(ty);
     let elem_ty = ty.array_elem();
@@ -4525,7 +4553,7 @@ fn array_literal_to_memory_array(
                         value: BigInt::from(item_no),
                     }),
                 },
-                data: item.clone(),
+                data: load_fixed_reference(item.clone(), ns),
             },
         );
     }

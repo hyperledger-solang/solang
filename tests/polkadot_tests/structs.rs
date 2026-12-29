@@ -578,3 +578,36 @@ fn encode_decode_bytes_in_field() {
     runtime.function("test", vec![]);
     assert_eq!(runtime.output(), Foo([0x41, 0x42, 0x43, 0x44]).encode())
 }
+
+#[test]
+fn copy_elements_and_members() {
+    let mut runtime = build_solidity(
+        r#"
+        contract C {
+            struct S { uint64 a; uint32[2] b; }
+            struct T { uint32 x; S s; uint64 y; }
+
+            function test() public pure {
+                S[] memory list = new S[](3);
+                list[2] = S(3, [uint32(4), 5]);
+
+                S[] memory copy = new S[](2);
+                copy[1] = list[2];
+                assert(copy[1].a == 3 && copy[1].b[1] == 5);
+
+                T memory t;
+                t.y = 7;
+                t.s = copy[1];
+                assert(t.x == 0 && t.s.a == 3 && t.s.b[1] == 5 && t.y == 7);
+
+                T memory u = T(1, list[2], 9);
+                assert(u.x == 1 && u.s.a == 3 && u.s.b[1] == 5 && u.y == 9);
+
+                S[2] memory both = [t.s, list[0]];
+                assert(both[0].a == 3 && both[0].b[1] == 5 && both[1].a == 0);
+            }
+        }"#,
+    );
+
+    runtime.function("test", vec![]);
+}

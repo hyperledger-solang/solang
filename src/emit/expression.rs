@@ -178,8 +178,12 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
 
                 let elem = expression(target, bin, expr, vartab, function);
 
-                let elem = if expr.ty().is_fixed_reference_type(bin.ns) {
-                    let load_type = bin.llvm_type(&expr.ty());
+                // An element of an array or a member of a struct has a reference type
+                let elem_ty = expr.ty();
+                let elem_ty = elem_ty.deref_memory();
+
+                let elem = if elem_ty.is_fixed_reference_type(bin.ns) {
+                    let load_type = bin.llvm_type(elem_ty);
                     bin.builder
                         .build_load(load_type, elem.into_pointer_value(), "elem")
                         .unwrap_or_else(|err| {
@@ -1981,8 +1985,12 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
 
                 let elem = expression(target, bin, expr, vartab, function);
 
-                let elem = if expr.ty().is_fixed_reference_type(bin.ns) {
-                    let load_type = bin.llvm_type(&expr.ty());
+                // An element of an array or a member of a struct has a reference type
+                let elem_ty = expr.ty();
+                let elem_ty = elem_ty.deref_memory();
+
+                let elem = if elem_ty.is_fixed_reference_type(bin.ns) {
+                    let load_type = bin.llvm_type(elem_ty);
                     bin.builder
                         .build_load(load_type, elem.into_pointer_value(), "elem")
                         .unwrap_or_else(|err| {
