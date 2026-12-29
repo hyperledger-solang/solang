@@ -51,7 +51,8 @@ impl TargetCodegen for SorobanTarget {
         // enforce the wrong platform's rules.
     }
 
-    fn validate_cfgs(&self, all_cfg: &[ControlFlowGraph], ns: &mut Namespace) {
+    fn validate_cfgs(&self, contract_no: usize, all_cfg: &[ControlFlowGraph], ns: &mut Namespace) {
+        validate_function_spec_limits(contract_no, all_cfg, ns);
         validate_abi_types(all_cfg, ns);
     }
 
@@ -1791,6 +1792,88 @@ pub(super) fn validate_events(ns: &mut Namespace) {
                             id.name,
                             id.name.len(),
                             EVENT_FIELD_NAME_MAX
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    for diagnostic in diagnostics {
+        ns.diagnostics.push(diagnostic);
+    }
+}
+
+/// The function spec (`ScSpecFunctionV0`) stores the exported function name as a
+/// `Symbol` (`StringM<32>`), up to 10 inputs (`VecM<ScSpecFunctionInputV0, 10>`),
+/// and each input parameter name as a `StringM<30>`. Values exceeding those XDR
+/// limits would panic in `emit_function_spec_entry`, so reject them here with
+/// normal compiler errors instead.
+pub(super) fn validate_function_spec_limits(
+    contract_no: usize,
+    all_cfg: &[ControlFlowGraph],
+    ns: &mut Namespace,
+) {
+    const FUNCTION_NAME_MAX: usize = 32;
+    const FUNCTION_INPUT_NAME_MAX: usize = 30;
+    const FUNCTION_INPUTS_MAX: usize = 10;
+
+    let mut diagnostics = Vec::new();
+
+    for cfg in all_cfg {
+        if !cfg.public || cfg.is_placeholder() {
+            continue;
+        }
+
+        let function_no = match cfg.modifier {
+            Some(no) => ASTFunction::SolidityFunction(no),
+            None => cfg.function_no,
+        };
+
+        let (exported_name, loc) = match function_no {
+            ASTFunction::SolidityFunction(no) => {
+                let function = &ns.functions[no];
+                let name = if matches!(function.ty, pt::FunctionTy::Constructor) {
+                    "__constructor".to_string()
+                } else if function.mangled_name_contracts.contains(&contract_no) {
+                    function.mangled_name.clone()
+                } else {
+                    function.id.name.clone()
+                };
+                (name, function.loc_prototype)
+            }
+            _ => ("__constructor".to_string(), pt::Loc::Codegen),
+        };
+
+        if exported_name.len() > FUNCTION_NAME_MAX {
+            diagnostics.push(Diagnostic::error(
+                loc,
+                format!(
+                    "Soroban function name '{exported_name}' is {} bytes, which exceeds the {FUNCTION_NAME_MAX}-byte limit",
+                    exported_name.len(),
+                ),
+            ));
+        }
+
+        if cfg.params.len() > FUNCTION_INPUTS_MAX {
+            diagnostics.push(Diagnostic::error(
+                loc,
+                format!(
+                    "Soroban function '{exported_name}' has {} parameters, which exceeds the limit of {FUNCTION_INPUTS_MAX}",
+                    cfg.params.len(),
+                ),
+            ));
+        }
+
+        for param in cfg.params.as_ref() {
+            if let Some(id) = &param.id {
+                if id.name.len() > FUNCTION_INPUT_NAME_MAX {
+                    diagnostics.push(Diagnostic::error(
+                        id.loc,
+                        format!(
+                            "Soroban function parameter name '{}' is {} bytes, which exceeds the {FUNCTION_INPUT_NAME_MAX}-byte limit",
+                            id.name,
+                            id.name.len(),
                         ),
                     ));
                 }

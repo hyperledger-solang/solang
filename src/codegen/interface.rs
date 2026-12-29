@@ -27,7 +27,13 @@ pub(crate) trait TargetCodegen {
     fn validate_contract(&self, _contract_no: usize, _ns: &mut Namespace) {}
 
     /// Post-CFG validation; needs the freshly built CFGs.
-    fn validate_cfgs(&self, _all_cfg: &[ControlFlowGraph], _ns: &mut Namespace) {}
+    fn validate_cfgs(
+        &self,
+        _contract_no: usize,
+        _all_cfg: &[ControlFlowGraph],
+        _ns: &mut Namespace,
+    ) {
+    }
 
     /// Build the dispatcher CFG(s) appended after every function CFG is generated.
     fn function_dispatch(
