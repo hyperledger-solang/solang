@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 mod abi_encode;
 mod address_compare;
+mod address_literal;
 mod alloc;
 mod array_args;
 mod array_bytes_strings;

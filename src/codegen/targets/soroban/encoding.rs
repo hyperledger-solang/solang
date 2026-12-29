@@ -460,6 +460,78 @@ pub fn soroban_storage_encode_arg(
     }
 }
 
+/// Create the address object of an address literal like `address"GDRI..."` from its strkey.
+pub(crate) fn soroban_address_literal(
+    loc: Loc,
+    strkey: &[u8],
+    cfg: &mut ControlFlowGraph,
+    vartab: &mut Vartable,
+) -> Expression {
+    let u64_literal = |value: u64| Expression::NumberLiteral {
+        loc,
+        ty: Uint(64),
+        value: BigInt::from(value),
+    };
+
+    let pointer = Expression::ZeroExt {
+        loc,
+        ty: Uint(64),
+        expr: Box::new(Expression::VectorData {
+            pointer: Box::new(Expression::BytesLiteral {
+                loc,
+                ty: Type::Address(true),
+                value: strkey.to_vec(),
+            }),
+        }),
+    };
+
+    let pointer = Expression::Add {
+        loc,
+        ty: Uint(64),
+        overflowing: true,
+        left: Box::new(Expression::ShiftLeft {
+            loc,
+            ty: Uint(64),
+            left: Box::new(pointer),
+            right: Box::new(u64_literal(32)),
+        }),
+        right: Box::new(u64_literal(tags::U32)),
+    };
+
+    let len = u64_literal(((strkey.len() as u64) << 32) + tags::U32);
+
+    let strkey_var = vartab.temp_name("str_key", &Uint(64));
+    cfg.add(
+        vartab,
+        host_call(
+            vec![strkey_var],
+            HostFunctions::StringNewFromLinearMemory,
+            vec![pointer, len],
+        ),
+    );
+
+    let ty = Type::Address(false);
+    let address = vartab.temp_name("address_literal", &ty);
+    cfg.add(
+        vartab,
+        host_call(
+            vec![address],
+            HostFunctions::StrKeyToAddr,
+            vec![Expression::Variable {
+                loc,
+                ty: Uint(64),
+                var_no: strkey_var,
+            }],
+        ),
+    );
+
+    Expression::Variable {
+        loc,
+        ty,
+        var_no: address,
+    }
+}
+
 pub fn soroban_encode_arg(
     item: Expression,
     cfg: &mut ControlFlowGraph,
@@ -673,110 +745,11 @@ pub fn soroban_encode_arg(
                 expr: encoded,
             }
         }
-        Type::Address(_) | Type::Contract(_) => {
-            if let Expression::Cast {
-                loc: _,
-                ty: _,
-                expr,
-            } = item.clone()
-            {
-                if let Expression::BytesLiteral { loc, ty: _, value } = *expr.clone() {
-                    let address_literal = expr;
-
-                    let pointer = Expression::VectorData {
-                        pointer: address_literal.clone(),
-                    };
-
-                    let pointer_extend = Expression::ZeroExt {
-                        loc,
-                        ty: Type::Uint(64),
-                        expr: Box::new(pointer),
-                    };
-
-                    let encoded = Expression::ShiftLeft {
-                        loc,
-                        ty: Uint(64),
-                        left: Box::new(pointer_extend),
-                        right: Box::new(Expression::NumberLiteral {
-                            loc,
-                            ty: Type::Uint(64),
-                            value: BigInt::from(32),
-                        }),
-                    };
-
-                    let encoded = Expression::Add {
-                        loc,
-                        ty: Type::Uint(64),
-                        overflowing: true,
-                        left: Box::new(encoded),
-                        right: Box::new(Expression::NumberLiteral {
-                            loc,
-                            ty: Type::Uint(64),
-                            value: BigInt::from(tags::U32),
-                        }),
-                    };
-
-                    let len = Expression::NumberLiteral {
-                        loc,
-                        ty: Type::Uint(64),
-                        value: BigInt::from(value.len() as u64),
-                    };
-
-                    let len = Expression::ShiftLeft {
-                        loc,
-                        ty: Type::Uint(64),
-                        left: Box::new(len),
-                        right: Box::new(Expression::NumberLiteral {
-                            loc,
-                            ty: Type::Uint(64),
-                            value: BigInt::from(32),
-                        }),
-                    };
-
-                    let len = Expression::Add {
-                        loc,
-                        ty: Type::Uint(64),
-                        left: Box::new(len),
-                        right: Box::new(Expression::NumberLiteral {
-                            loc,
-                            ty: Type::Uint(64),
-                            value: BigInt::from(tags::U32),
-                        }),
-                        overflowing: false,
-                    };
-
-                    let str_key_temp = vartab.temp_name("str_key", &Type::Uint(64));
-                    let str_key_var = Expression::Variable {
-                        loc,
-                        ty: Type::Uint(64),
-                        var_no: str_key_temp,
-                    };
-
-                    cfg.add(
-                        vartab,
-                        host_call(
-                            vec![str_key_temp],
-                            HostFunctions::StringNewFromLinearMemory,
-                            vec![encoded.clone(), len.clone()],
-                        ),
-                    );
-
-                    host_call(vec![obj], HostFunctions::StrKeyToAddr, vec![str_key_var])
-                } else {
-                    Instr::Set {
-                        loc: Loc::Codegen,
-                        res: obj,
-                        expr: item.clone(),
-                    }
-                }
-            } else {
-                Instr::Set {
-                    loc: Loc::Codegen,
-                    res: obj,
-                    expr: item.clone(),
-                }
-            }
-        }
+        Type::Address(_) | Type::Contract(_) => Instr::Set {
+            loc: Loc::Codegen,
+            res: obj,
+            expr: item.clone(),
+        },
         Type::Int(128) | Type::Uint(128) => {
             let low = Expression::Trunc {
                 loc: Loc::Codegen,

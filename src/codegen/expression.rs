@@ -16,6 +16,7 @@ use crate::codegen::targets::polkadot::return_code as polkadot;
 use crate::codegen::targets::soroban::bytes::{
     soroban_bytes_length, soroban_bytes_subscript_read, soroban_strings_length,
 };
+use crate::codegen::targets::soroban::encoding::soroban_address_literal;
 use crate::codegen::targets::soroban::{
     soroban_address_compare, soroban_storage_array_length_ast, soroban_storage_assign,
     soroban_storage_incdec, soroban_storage_load,
@@ -1631,6 +1632,12 @@ pub fn expression(
             loc: *loc,
             value: *value,
         },
+        // On Soroban an address is a host object, which has to be made from the strkey.
+        ast::Expression::BytesLiteral {
+            loc,
+            ty: Type::Address(_),
+            value,
+        } if ns.target == Target::Soroban => soroban_address_literal(*loc, value, cfg, vartab),
         ast::Expression::BytesLiteral { loc, ty, value } => Expression::BytesLiteral {
             loc: *loc,
             ty: ty.clone(),
