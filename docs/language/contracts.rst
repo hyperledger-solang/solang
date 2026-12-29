@@ -216,8 +216,9 @@ function.
 .. include:: ../examples/super_contract_function_call.sol
   :code: solidity
 
-If there are multiple base contracts which the define the same function, the function of the first base
-contract is called.
+If there are multiple base contracts which define the same function, the function of the last base contract
+in the list is called. This is because the base contracts must be listed from the "most base-like" to the
+"most derived", as in Ethereum Solidity. The constructors of the base contracts are also executed in this order.
 
 .. include:: ../examples/contract_multiple_inheritance.sol
   :code: solidity
