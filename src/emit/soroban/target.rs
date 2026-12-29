@@ -785,35 +785,94 @@ fn is_val_true<'ctx>(bin: &Binary<'ctx>, val: IntValue<'ctx>) -> IntValue<'ctx> 
         .expect("build_int_compare failed")
 }
 
+fn call_host_no_args<'ctx>(bin: &Binary<'ctx>, func: HostFunctions, name: &str) -> IntValue<'ctx> {
+    let callee = bin.module.get_function(func.name()).unwrap();
+    bin.builder
+        .build_call(callee, &[], name)
+        .unwrap()
+        .try_as_basic_value()
+        .left()
+        .unwrap()
+        .into_int_value()
+}
+
 /// Returns a Val representing a default zero value with the correct Soroban Tag.
+///
+/// For Soroban host object types (`string`, `bytes`, `bytesN`, dynamic arrays, maps),
+/// allocates a genuine empty/zero host object instead of forging an object handle with index 0.
 pub fn type_to_tagged_zero_val<'ctx>(bin: &Binary<'ctx>, ty: &Type) -> IntValue<'ctx> {
     let context = &bin.context;
     let i64_type = context.i64_type();
 
-    // Tag definitions from CAP-0046
-    let tag = match ty.soroban_wire_type() {
-        Type::Bool => 0,                            // Tag::False
-        Type::Uint(32) => 4,                        // Tag::U32Val
-        Type::Int(32) => 5,                         // Tag::I32Val
-        Type::Enum(_) => 4,                         // Tag::U32Val
-        Type::Uint(64) => 6,                        // Tag::U64Small
-        Type::Int(64) => 7,                         // Tag::I64Small
-        Type::Uint(128) => 10,                      // Tag::U128Small
-        Type::Int(128) => 11,                       // Tag::I128Small
-        Type::Uint(256) => 12,                      // Tag::U256Small
-        Type::Int(256) => 13,                       // Tag::I256Small
-        Type::Bytes(_) => 72,                       // Tag::BytesObject
-        Type::String => 73,                         // Tag::StringObject
-        Type::DynamicBytes => 72,                   // Tag::BytesObject
-        Type::Address(_) | Type::Contract(_) => 77, // Tag::AddressObject
-        Type::Void => 2,                            // Tag::Void
-        _ => {
-            // Fallback to Void for unsupported types
-            2 // Tag::Void
+    match ty.soroban_wire_type() {
+        Type::UserType(n) => type_to_tagged_zero_val(bin, &bin.ns.user_types[n].ty),
+        Type::SorobanHandle(inner) => type_to_tagged_zero_val(bin, &inner),
+        Type::DynamicBytes => call_host_no_args(bin, HostFunctions::BytesNew, "empty_bytes"),
+        Type::Bytes(n) => {
+            let zero_buf = vec![0u8; n as usize];
+            let ptr = bin.emit_global_string("zero_bytes", &zero_buf, true);
+            let ptr_int = bin
+                .builder
+                .build_ptr_to_int(ptr, i64_type, "zero_bytes_ptr")
+                .unwrap();
+            let ptr_val = encode_value(ptr_int, 32, 4, bin);
+            let len_val = i64_type.const_int(((n as u64) << 32) | 4, false);
+            let bytes_new_from_lm = bin
+                .module
+                .get_function(HostFunctions::BytesNewFromLinearMemory.name())
+                .unwrap();
+            bin.builder
+                .build_call(
+                    bytes_new_from_lm,
+                    &[ptr_val.into(), len_val.into()],
+                    "zero_bytes_obj",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .left()
+                .unwrap()
+                .into_int_value()
         }
-    };
-
-    // All zero body + tag in lower 8 bits
-    let tag_val: u64 = tag;
-    i64_type.const_int(tag_val, false)
+        Type::String => {
+            let u32_zero = i64_type.const_int(4, false); // Tag::U32Val with payload 0
+            let str_new_from_lm = bin
+                .module
+                .get_function(HostFunctions::StringNewFromLinearMemory.name())
+                .unwrap();
+            bin.builder
+                .build_call(
+                    str_new_from_lm,
+                    &[u32_zero.into(), u32_zero.into()],
+                    "empty_string",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .left()
+                .unwrap()
+                .into_int_value()
+        }
+        Type::Slice(_) => call_host_no_args(bin, HostFunctions::VectorNew, "empty_vec"),
+        Type::Array(_, dims) if dims.last() == Some(&ast::ArrayLength::Dynamic) => {
+            call_host_no_args(bin, HostFunctions::VectorNew, "empty_vec")
+        }
+        Type::Mapping(..) => call_host_no_args(bin, HostFunctions::MapNew, "empty_map"),
+        wire => {
+            // Immediate Val tag definitions from CAP-0046 (all-zero payload + tag in lower 8 bits)
+            let tag: u64 = match wire {
+                Type::Bool => 0,                     // Tag::False
+                Type::Uint(32) | Type::Enum(_) => 4, // Tag::U32Val
+                Type::Int(32) => 5,                  // Tag::I32Val
+                Type::Uint(64) => 6,                 // Tag::U64Small
+                Type::Int(64) => 7,                  // Tag::I64Small
+                Type::Uint(128) => 10,               // Tag::U128Small
+                Type::Int(128) => 11,                // Tag::I128Small
+                Type::Uint(256) => 12,               // Tag::U256Small
+                Type::Int(256) => 13,                // Tag::I256Small
+                // Soroban has no zero AddressObject; match soroban_default_handle using Tag::Void
+                // for Address, Contract, Void, and unsupported types.
+                _ => 2, // Tag::Void
+            };
+            i64_type.const_int(tag, false)
+        }
+    }
 }
