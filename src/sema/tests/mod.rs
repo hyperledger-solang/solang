@@ -655,3 +655,58 @@ fn get_import_path() {
         assert_eq!(Some(&(None, examples.clone())), import_path);
     }
 }
+
+#[test]
+fn test_push_pop_array_in_struct() {
+    let mut ns = parse(
+        r#"
+        contract Foo {
+            struct My {
+                bytes bb;
+                uint32[] arr;
+            }
+            function bar() public pure returns (uint32, uint8, uint32) {
+                My memory s = My(new bytes(0), new uint32[](0));
+                s.bb.push(2);
+                uint8 b = s.bb.pop();
+                s.arr.push(42);
+                uint32 a = s.arr.pop();
+                return (s.bb.length, b, a);
+            }
+        }
+        "#,
+    );
+    assert!(
+        !ns.diagnostics.any_errors(),
+        "unexpected diagnostics: {:?}",
+        ns.diagnostics
+    );
+    crate::codegen::codegen(&mut ns, &crate::codegen::Options::default());
+    assert!(
+        !ns.diagnostics.any_errors(),
+        "unexpected codegen diagnostics: {:?}",
+        ns.diagnostics
+    );
+
+    // Exact repro from #1491: uninitialized struct should report a diagnostic, not panic.
+    let mut ns_uninit = parse(
+        r#"
+        contract Foo {
+            struct My {
+                bytes bb;
+            }
+            function bar() public pure returns (uint32) {
+                My s;
+                s.bb.push(2);
+                return s.bb.length;
+            }
+        }
+        "#,
+    );
+    assert!(!ns_uninit.diagnostics.any_errors());
+    crate::codegen::codegen(&mut ns_uninit, &crate::codegen::Options::default());
+    assert!(ns_uninit
+        .diagnostics
+        .iter()
+        .any(|d| d.message == "Variable 's' is undefined"));
+}

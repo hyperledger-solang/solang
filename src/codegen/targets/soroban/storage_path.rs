@@ -251,6 +251,21 @@ pub(crate) fn path_load(
     handle
 }
 
+pub(crate) fn path_load_or_default(
+    loc: &Loc,
+    value_ty: &Type,
+    storage_type: &Option<pt::StorageType>,
+    cfg: &mut ControlFlowGraph,
+    vartab: &mut Vartable,
+    ns: &Namespace,
+) -> Expression {
+    if loc.idxs.iter().any(|i| matches!(i, Idx::Map { .. })) {
+        path_load_map(loc, value_ty, storage_type, cfg, vartab, ns)
+    } else {
+        path_load(loc, storage_type, cfg, vartab, ns)
+    }
+}
+
 fn load_root(
     loc: &pt::Loc,
     root_key: Expression,
