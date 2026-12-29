@@ -1840,21 +1840,40 @@ pub(super) fn validate_abi_types(all_cfg: &[ControlFlowGraph], ns: &mut Namespac
 }
 
 fn soroban_struct_field_unsupported(ty: &Type, ns: &Namespace) -> Option<String> {
+    let mut visited = Vec::new();
+    soroban_struct_field_unsupported_inner(ty, ns, &mut visited)
+}
+
+fn soroban_struct_field_unsupported_inner(
+    ty: &Type,
+    ns: &Namespace,
+    visited: &mut Vec<StructType>,
+) -> Option<String> {
     match ty {
+        Type::ExternalFunction { .. } | Type::InternalFunction { .. } | Type::Mapping(..) => {
+            Some(ty.to_string(ns))
+        }
         Type::Array(elem, dims) => {
             if dims.last() == Some(&ast::ArrayLength::AnyFixed)
-                || has_unsupported_soroban_array_element(elem.as_ref())
+                || has_unsupported_soroban_array_element_inner(elem.as_ref(), ns, visited)
             {
                 Some(ty.to_string(ns))
             } else {
-                soroban_struct_field_unsupported(elem.as_ref(), ns)
+                soroban_struct_field_unsupported_inner(elem.as_ref(), ns, visited)
             }
         }
-        Type::Struct(struct_ty) => struct_ty
-            .definition(ns)
-            .fields
-            .iter()
-            .find_map(|field| soroban_struct_field_unsupported(&field.ty, ns)),
+        Type::Struct(struct_ty) => {
+            if visited.contains(struct_ty) {
+                return None;
+            }
+            visited.push(*struct_ty);
+            let res =
+                struct_ty.definition(ns).fields.iter().find_map(|field| {
+                    soroban_struct_field_unsupported_inner(&field.ty, ns, visited)
+                });
+            visited.pop();
+            res
+        }
         _ => None,
     }
 }
@@ -1864,10 +1883,10 @@ fn unsupported_parameter_type(ty: &Type, ns: &Namespace) -> Option<String> {
         Type::Struct(_) => {
             soroban_struct_field_unsupported(ty, ns).map(|_| format!("{} memory", ty.to_string(ns)))
         }
-        Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref()) => {
+        Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref(), ns) => {
             Some(format!("{} memory", ty.to_string(ns)))
         }
-        Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
+        Type::ExternalFunction { .. } | Type::InternalFunction { .. } => Some(ty.to_string(ns)),
         _ => None,
     }
 }
@@ -1903,18 +1922,30 @@ fn unsupported_return_type(ty: &Type, ns: &Namespace) -> Option<String> {
         Type::Struct(_) => {
             soroban_struct_field_unsupported(ty, ns).map(|_| format!("{} memory", ty.to_string(ns)))
         }
-        Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref()) => {
+        Type::Array(elem, _) if has_unsupported_soroban_array_element(elem.as_ref(), ns) => {
             Some(format!("{} memory", ty.to_string(ns)))
         }
-        Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
+        Type::ExternalFunction { .. } | Type::InternalFunction { .. } => Some(ty.to_string(ns)),
         _ => None,
     }
 }
 
-fn has_unsupported_soroban_array_element(ty: &Type) -> bool {
+fn has_unsupported_soroban_array_element(ty: &Type, ns: &Namespace) -> bool {
+    let mut visited = Vec::new();
+    has_unsupported_soroban_array_element_inner(ty, ns, &mut visited)
+}
+
+fn has_unsupported_soroban_array_element_inner(
+    ty: &Type,
+    ns: &Namespace,
+    visited: &mut Vec<StructType>,
+) -> bool {
     match ty {
-        Type::Mapping(..) => true,
-        Type::Array(elem, _) => has_unsupported_soroban_array_element(elem.as_ref()),
+        Type::Mapping(..) | Type::ExternalFunction { .. } | Type::InternalFunction { .. } => true,
+        Type::Array(elem, _) => {
+            has_unsupported_soroban_array_element_inner(elem.as_ref(), ns, visited)
+        }
+        Type::Struct(_) => soroban_struct_field_unsupported_inner(ty, ns, visited).is_some(),
         _ => false,
     }
 }
