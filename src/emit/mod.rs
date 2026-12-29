@@ -108,6 +108,7 @@ pub trait TargetRuntime<'a> {
         ty: &Type,
         slot: &mut IntValue<'a>,
         function: FunctionValue<'a>,
+        storage_type: &Option<StorageType>,
     );
 
     // Bytes and string have special storage layout

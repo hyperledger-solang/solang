@@ -74,7 +74,11 @@ pub enum Instr {
         storage_type: Option<pt::StorageType>,
     },
     /// Clear storage at slot for ty (might span multiple slots)
-    ClearStorage { ty: Type, storage: Expression },
+    ClearStorage {
+        ty: Type,
+        storage: Expression,
+        storage_type: Option<pt::StorageType>,
+    },
     /// Set storage value at slot
     SetStorage {
         ty: Type,
@@ -1040,7 +1044,7 @@ impl ControlFlowGraph {
                 self.expr_to_string(contract, ns, storage),
                 ty.to_string(ns),
             ),
-            Instr::ClearStorage { ty, storage } => format!(
+            Instr::ClearStorage { ty, storage, .. } => format!(
                 "clear storage slot({}) ty:{}",
                 self.expr_to_string(contract, ns, storage),
                 ty.to_string(ns),

@@ -389,6 +389,7 @@ pub fn storage_slots_array_pop(
                 ty: slot_ty.clone(),
                 var_no: entry_pos,
             },
+            storage_type: None,
         },
     );
 

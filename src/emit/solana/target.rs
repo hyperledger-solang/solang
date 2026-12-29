@@ -24,6 +24,7 @@ impl<'a> TargetRuntime<'a> for SolanaTarget {
         ty: &ast::Type,
         slot: &mut IntValue<'a>,
         function: FunctionValue<'a>,
+        _storage_type: &Option<StorageType>,
     ) {
         // binary storage is in 2nd account
         let data = self.contract_storage_data(bin);

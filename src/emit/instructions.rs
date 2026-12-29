@@ -139,10 +139,14 @@ pub(super) fn process_instruction<'a, T: TargetRuntime<'a> + ?Sized>(
             w.vars.get_mut(res).unwrap().value =
                 target.storage_load(bin, ty, &mut slot, slot_ty, function, storage_type);
         }
-        Instr::ClearStorage { ty, storage } => {
+        Instr::ClearStorage {
+            ty,
+            storage,
+            storage_type,
+        } => {
             let mut slot = expression(target, bin, storage, &w.vars, function).into_int_value();
 
-            target.storage_delete(bin, ty, &mut slot, function);
+            target.storage_delete(bin, ty, &mut slot, function, storage_type);
         }
         Instr::SetStorage {
             ty,

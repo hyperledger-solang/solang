@@ -207,8 +207,9 @@ impl<'a> TargetRuntime<'a> for SorobanTarget {
         ty: &Type,
         slot: &mut IntValue<'a>,
         function: FunctionValue<'a>,
+        storage_type: &Option<StorageType>,
     ) {
-        let storage_type = storage_type_to_int(&None);
+        let storage_type = storage_type_to_int(storage_type);
 
         let type_int = bin.context.i64_type().const_int(storage_type, false);
 
