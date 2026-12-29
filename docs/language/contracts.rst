@@ -196,7 +196,8 @@ add the ``override`` keyword.
   :code: solidity
 
 If the function is present in more than one base contract, the ``override`` attribute must list all the base
-contracts it is overriding.
+contracts it is overriding. Contracts of which the function has already been overridden by one of the other base
+contracts do not have to be listed.
 
 .. include:: ../examples/virtual_functions_override.sol
   :code: solidity
@@ -216,11 +217,21 @@ function.
 .. include:: ../examples/super_contract_function_call.sol
   :code: solidity
 
-If there are multiple base contracts which the define the same function, the function of the first base
-contract is called.
+If there are multiple base contracts which define the same function, the function of the last base contract
+in the list is called. This is because the base contracts must be listed from the "most base-like" to the
+"most derived", as in Ethereum Solidity. The constructors of the base contracts are also executed in this order.
 
 .. include:: ../examples/contract_multiple_inheritance.sol
   :code: solidity
+
+If the base contracts use ``super`` themselves, then each of them calls the next one in this order, even if that
+contract is not one of its own base contracts. So, every contract is called once:
+
+.. include:: ../examples/super_multiple_inheritance.sol
+  :code: solidity
+
+It is also possible to store a function of a base contract in a variable of internal function type, for example
+``function() internal x = super.func;``.
 
 Specifying constructor arguments
 ________________________________

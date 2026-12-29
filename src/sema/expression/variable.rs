@@ -132,6 +132,7 @@ pub(super) fn variable(
                     } else {
                         None
                     },
+                    super_of: None,
                 });
             }
 

@@ -6,7 +6,7 @@ use crate::sema::ast::{
 use crate::sema::builtin;
 use crate::sema::diagnostics::Diagnostics;
 use crate::sema::expression::constructor::circular_reference;
-use crate::sema::expression::function_call::function_type;
+use crate::sema::expression::function_call::{available_super_functions, function_type, set_super};
 use crate::sema::expression::integers::bigint_to_expression;
 use crate::sema::expression::resolve_expression::expression;
 use crate::sema::expression::{ExprContext, ResolveTo};
@@ -87,6 +87,13 @@ pub(super) fn member_access(
         return Ok(expr);
     }
 
+    // is it a function of a base contract (unless super is a local variable)
+    if let pt::Expression::Variable(namespace) = e.strip_parentheses() {
+        if namespace.name == "super" && symtable.find(context, &namespace.name).is_none() {
+            return super_member(loc, namespace, id, context, ns, diagnostics, resolve_to);
+        }
+    }
+
     // is it a basecontract.function.selector expression (unless basecontract is a local variable)
     if let pt::Expression::Variable(namespace) = e {
         if symtable.find(context, &namespace.name).is_none() {
@@ -114,6 +121,7 @@ pub(super) fn member_access(
                         ty: function_type(func, false, resolve_to),
                         function_no: *function_no,
                         signature: None,
+                        super_of: None,
                     })
                 }
 
@@ -899,4 +907,71 @@ fn type_name_expr(
         ),
     ));
     Err(())
+}
+
+/// Resolve `super.f`, if it is not called but used as a value
+fn super_member(
+    loc: &pt::Loc,
+    namespace: &pt::Identifier,
+    id: &pt::Identifier,
+    context: &ExprContext,
+    ns: &Namespace,
+    diagnostics: &mut Diagnostics,
+    resolve_to: ResolveTo,
+) -> Result<Expression, ()> {
+    let Some(contract_no) = context.contract_no else {
+        diagnostics.push(Diagnostic::error(
+            *loc,
+            "super not available outside contracts".to_string(),
+        ));
+        return Err(());
+    };
+
+    let mut functions = available_super_functions(&id.name, contract_no, ns);
+
+    // Only functions which can be called internally
+    functions.retain(|function_no| {
+        let func = &ns.functions[*function_no];
+
+        func.ty == pt::FunctionTy::Function
+            && !func.is_private()
+            && !matches!(func.visibility, pt::Visibility::External(_))
+    });
+
+    match functions[..] {
+        [] => {
+            diagnostics.push(Diagnostic::error(
+                id.loc,
+                format!(
+                    "base contracts of '{}' do not have a function called '{}'",
+                    ns.contracts[contract_no].id, id.name
+                ),
+            ));
+            Err(())
+        }
+        [function_no] => {
+            let mut expr = Expression::InternalFunction {
+                loc: *loc,
+                id: pt::IdentifierPath {
+                    loc: *loc,
+                    identifiers: vec![namespace.clone(), id.clone()],
+                },
+                ty: function_type(&ns.functions[function_no], false, resolve_to),
+                function_no,
+                signature: None,
+                super_of: None,
+            };
+
+            set_super(&mut expr, contract_no, ns);
+
+            Ok(expr)
+        }
+        _ => {
+            diagnostics.push(Diagnostic::error(
+                id.loc,
+                format!("function '{}' is overloaded", id.name),
+            ));
+            Err(())
+        }
+    }
 }

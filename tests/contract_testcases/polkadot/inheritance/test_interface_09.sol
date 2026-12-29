@@ -11,7 +11,7 @@
             function f1(address a) public {}
         }
 
-        contract y is bar2, x {
+        contract y is x, bar2 {
             function f2(address a) public {}
         }
         

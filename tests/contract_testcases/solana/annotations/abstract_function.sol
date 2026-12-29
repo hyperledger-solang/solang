@@ -26,9 +26,9 @@ contract Derived2 is Base1, Base2 {
 }
 
 // ---- Expect: diagnostics ----
-// error: 4:5-47: functions must have the same declared accounts for correct overriding
-// 	note 3:5-19: corresponding account 'acc1' is missing
+// error: 9:5-47: functions must have the same declared accounts for correct overriding
 // 	note 8:5-26: corresponding account 'acc2' is missing
+// 	note 3:5-19: corresponding account 'acc1' is missing
 // error: 15:5-56: functions must have the same declared accounts for correct overriding
 // 	note 14:5-19: corresponding account 'other' is missing
 // 	note 3:5-19: corresponding account 'acc1' is missing

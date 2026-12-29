@@ -864,20 +864,16 @@ pub fn expression(
         ast::Expression::InternalFunction {
             function_no,
             signature,
+            super_of,
             ty,
             ..
         } => {
-            let function_no = if let Some(signature) = signature {
-                ns.contracts[contract_no].virtual_functions[signature]
-                    .last()
-                    .unwrap()
-            } else {
-                function_no
-            };
+            let function_no =
+                ns.internal_function(contract_no, *function_no, signature.as_deref(), *super_of);
 
             Expression::InternalFunctionCfg {
                 ty: ty.clone(),
-                cfg_no: ns.contracts[contract_no].all_functions[function_no],
+                cfg_no: ns.contracts[contract_no].all_functions[&function_no],
             }
         }
         ast::Expression::StorageArrayLength {
@@ -3405,6 +3401,7 @@ pub fn emit_function_call(
             if let ast::Expression::InternalFunction {
                 function_no,
                 signature,
+                super_of,
                 ..
             } = function.as_ref()
             {
@@ -3413,14 +3410,12 @@ pub fn emit_function_call(
                     .map(|a| expression(a, cfg, caller_contract_no, func, ns, vartab, opt, target))
                     .collect();
 
-                let function_no = if let Some(signature) = signature {
-                    ns.contracts[caller_contract_no].virtual_functions[signature]
-                        .last()
-                        .copied()
-                        .unwrap()
-                } else {
-                    *function_no
-                };
+                let function_no = ns.internal_function(
+                    caller_contract_no,
+                    *function_no,
+                    signature.as_deref(),
+                    *super_of,
+                );
 
                 let ftype = &ns.functions[function_no];
 

@@ -270,6 +270,25 @@ pub fn available_super_functions(name: &str, contract_no: usize, ns: &Namespace)
     list
 }
 
+/// Which function `super.f` refers to depends on the contract for which the code is generated: it
+/// is the next one in the order of the base contracts of that contract. So, make a note of the
+/// contract which uses `super`, see `Namespace::internal_function()`.
+pub(super) fn set_super(expr: &mut Expression, contract_no: usize, ns: &Namespace) {
+    match expr {
+        Expression::InternalFunctionCall { function, .. } => set_super(function, contract_no, ns),
+        Expression::InternalFunction {
+            function_no,
+            signature,
+            super_of,
+            ..
+        } => {
+            *signature = Some(ns.functions[*function_no].signature.clone());
+            *super_of = Some(contract_no);
+        }
+        _ => (),
+    }
+}
+
 /// Resolve a function call with positional arguments
 pub fn function_call_pos_args(
     loc: &pt::Loc,
@@ -708,7 +727,7 @@ fn try_namespace(
                     return Err(());
                 }
 
-                return Ok(Some(function_call_pos_args(
+                let mut call = function_call_pos_args(
                     loc,
                     &id_path,
                     pt::FunctionTy::Function,
@@ -720,7 +739,11 @@ fn try_namespace(
                     resolve_to,
                     symtable,
                     diagnostics,
-                )?));
+                )?;
+
+                set_super(&mut call, cur_contract_no, ns);
+
+                return Ok(Some(call));
             } else {
                 diagnostics.push(Diagnostic::error(
                     *loc,
@@ -1692,7 +1715,7 @@ pub(super) fn method_call_named_args(
                     return Err(());
                 }
 
-                return function_call_named_args(
+                let mut call = function_call_named_args(
                     loc,
                     &id_path,
                     args,
@@ -1703,7 +1726,11 @@ pub(super) fn method_call_named_args(
                     ns,
                     symtable,
                     diagnostics,
-                );
+                )?;
+
+                set_super(&mut call, cur_contract_no, ns);
+
+                return Ok(call);
             } else {
                 diagnostics.push(Diagnostic::error(
                     *loc,
@@ -2440,7 +2467,7 @@ pub fn function_call_expr(
     match ty.remove_parenthesis() {
         pt::Expression::MemberAccess(_, member, func) => method_call_pos_args(
             loc,
-            member,
+            member.strip_parentheses(),
             func,
             args,
             &call_args,
@@ -2557,7 +2584,7 @@ pub fn named_function_call_expr(
     match ty {
         pt::Expression::MemberAccess(_, member, func) => method_call_named_args(
             loc,
-            member,
+            member.strip_parentheses(),
             func,
             args,
             &call_args,
@@ -2721,6 +2748,7 @@ fn resolve_internal_call(
             } else {
                 None
             },
+            super_of: None,
         }),
         args: cast_args,
     })

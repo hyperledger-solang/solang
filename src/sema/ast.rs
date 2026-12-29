@@ -1227,7 +1227,11 @@ pub enum Expression {
         id: pt::IdentifierPath,
         ty: Type,
         function_no: usize,
+        /// Set if the function depends on the most derived contract: the function is virtual, or
+        /// it is accessed through `super`. Use `Namespace::internal_function()` to look it up.
         signature: Option<String>,
+        /// For `super.f`, the contract in which `super` is used
+        super_of: Option<usize>,
     },
     ExternalFunction {
         loc: pt::Loc,
