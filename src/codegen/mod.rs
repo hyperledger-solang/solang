@@ -403,7 +403,7 @@ fn contract(contract_no: usize, ns: &mut Namespace, opt: &Options, target: &dyn 
             ns.contracts[contract_no].default_constructor = Some((func, cfg_no));
         }
 
-        target.validate_cfgs(&all_cfg, ns);
+        target.validate_cfgs(contract_no, &all_cfg, ns);
         if ns.diagnostics.any_errors() {
             return;
         }
