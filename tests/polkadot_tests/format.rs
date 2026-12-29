@@ -273,3 +273,30 @@ fn div128() {
 
     assert_eq!(runtime.output(), 18462643383279502884i128.encode());
 }
+
+#[test]
+fn user_type_unwrap() {
+    let mut runtime = build_solidity(
+        r#"
+        type Price is uint64;
+        type Flag is bool;
+
+        contract format {
+            function foo(Price p) public returns (string) {
+                return "price:{}".format(Price.unwrap(p));
+            }
+
+            function bar(Flag f) public returns (string) {
+                return "flag:{}".format(Flag.unwrap(f));
+            }
+        }"#,
+    );
+
+    runtime.constructor(0, Vec::new());
+
+    runtime.function("foo", 255u64.encode());
+    assert_eq!(runtime.output(), "price:255".encode());
+
+    runtime.function("bar", true.encode());
+    assert_eq!(runtime.output(), "flag:true".encode());
+}
