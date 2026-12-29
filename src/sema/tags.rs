@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::ast::{Diagnostic, Namespace, Parameter, Tag, Type};
+use super::ast::{Diagnostic, Namespace, Parameter, Symbol, Tag, Type};
 use solang_parser::{
     doccomment::{DocComment, DocCommentTag},
     pt,
@@ -163,12 +163,7 @@ pub fn resolve_tags(
                         tag_loc,
                         "missing contract for tag '@inheritdoc'".to_string(),
                     ));
-                } else if bases
-                    .as_ref()
-                    .unwrap()
-                    .iter()
-                    .any(|contract_no| c.value == ns.contracts[*contract_no].id.name)
-                {
+                } else if is_inheritdoc_base(ns, file_no, &c.value, bases.as_ref().unwrap()) {
                     res.push(Tag {
                         loc,
                         tag: String::from("inheritdoc"),
@@ -203,6 +198,34 @@ pub fn resolve_tags(
     }
 
     res
+}
+
+fn is_inheritdoc_base(ns: &Namespace, mut file_no: usize, name: &str, bases: &[usize]) -> bool {
+    // contract_bases lists the current contract last. It cannot inherit its own documentation.
+    let Some((_, ancestors)) = bases.split_last() else {
+        return false;
+    };
+
+    let mut contract = name;
+    while let Some((prefix, rest)) = contract.split_once('.') {
+        let Some(Symbol::Import(_, imported)) =
+            ns.variable_symbols.get(&(file_no, None, prefix.to_owned()))
+        else {
+            return false;
+        };
+        file_no = *imported;
+        contract = rest;
+    }
+
+    let key = (file_no, None, contract.to_owned());
+    match ns.variable_symbols.get(&key) {
+        Some(Symbol::Contract(_, no)) => ancestors.contains(no),
+        // An indirect base may have no local binding under its original name.
+        None if name == contract && !ns.function_symbols.contains_key(&key) => {
+            ancestors.iter().any(|&no| ns.contracts[no].id.name == name)
+        }
+        _ => false,
+    }
 }
 
 /// Add a new doc comment as a tag, or append to existing one
