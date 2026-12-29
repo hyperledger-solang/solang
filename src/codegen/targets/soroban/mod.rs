@@ -1473,6 +1473,34 @@ pub(crate) fn soroban_storage_delete(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> bool {
+    if let ast::Expression::Subscript {
+        array_ty,
+        array,
+        index,
+        ..
+    } = expr
+    {
+        if array_ty.is_storage_bytes() {
+            let zero = Expression::NumberLiteral {
+                loc: expr.loc(),
+                ty: Type::Uint(8),
+                value: BigInt::from(0),
+            };
+            bytes::soroban_storage_bytes_subscript_write(
+                array,
+                index,
+                zero,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            );
+            return true;
+        }
+    }
     if !is_descent_storage_expr(expr) {
         return false;
     }
