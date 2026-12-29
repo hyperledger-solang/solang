@@ -3724,7 +3724,10 @@ pub fn emit_function_call(
                                     target,
                                 );
 
-                                if param.ty.is_reference_type(ns) {
+                                // A string or bytes literal is a new value already
+                                if param.ty.is_reference_type(ns)
+                                    && !matches!(arg, Expression::AllocDynamicBytes { .. })
+                                {
                                     let (buffer, _) =
                                         target.abi_encode(loc, vec![arg], ns, vartab, cfg, false);
 

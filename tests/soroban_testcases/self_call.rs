@@ -107,6 +107,21 @@ fn arguments_are_copied() {
                 return bytes(v)[0] == "h" ? 1 : 0;
             }
 
+            function first(string memory v, bytes memory w) public pure returns (uint64) {
+                uint64 r = uint64(uint8(bytes(v)[0])) * 100 + uint8(w[0]);
+                bytes(v)[0] = "j";
+                w[0] = 0x09;
+                return r;
+            }
+
+            function test_literals() public view returns (uint64) {
+                uint64 sum = 0;
+                for (uint64 i = 0; i < 2; i++) {
+                    sum += this.first("hello", hex"0708");
+                }
+                return sum;
+            }
+
             function test_record() public view returns (uint64) {
                 S memory v = S(1, new uint64[](1));
                 S memory r = this.record(v);
@@ -117,6 +132,7 @@ fn arguments_are_copied() {
             ("test_array", 519),
             ("test_nested", 0),
             ("test_text", 1),
+            ("test_literals", 20814),
             ("test_record", 1029),
         ],
     );
