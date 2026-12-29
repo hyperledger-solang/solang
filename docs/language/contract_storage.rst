@@ -23,6 +23,8 @@ and not in any other function or modifier.
 
 This is purely a compiler syntax feature, the generated code is exactly the same.
 
+.. _accessor_functions:
+
 Accessor Functions
 __________________
 
@@ -35,6 +37,10 @@ function.
 
 .. include:: ../examples/contract_storage_accessor.sol
   :code: solidity
+
+If the type is a struct, the accessor function returns the members of the struct as separate values. On
+Soroban, members which are mappings or arrays are omitted, except for ``bytes`` and ``string``. On the
+other targets arrays are returned, and a struct which contains a mapping cannot be public.
 
 The accessor function may override a method on a base contract by specifying ``override``. The base function
 must be virtual and have the same signature as the accessor. The ``override`` keyword only affects the

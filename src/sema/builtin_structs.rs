@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::sema::ast::{Namespace, Parameter, StructDecl, StructType, Type};
+use crate::Target;
 use once_cell::sync::Lazy;
 use solang_parser::pt;
 
@@ -248,5 +249,21 @@ impl StructType {
             StructType::ExternalFunction => &BUILTIN_STRUCTS[2].struct_decl,
             StructType::SolParameters => unreachable!("SolParameters is defined in a solana.c"),
         }
+    }
+
+    /// The members which the accessor function of a public variable with this type returns, with their
+    /// field number. On Soroban mappings and arrays are omitted like in solc, but not `bytes` and
+    /// `string`.
+    pub fn accessor_members(&self, ns: &Namespace) -> Vec<(usize, Parameter<Type>)> {
+        self.definition(ns)
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, member)| {
+                ns.target != Target::Soroban
+                    || !matches!(member.ty, Type::Mapping(_) | Type::Array(..))
+            })
+            .map(|(field, member)| (field, member.clone()))
+            .collect()
     }
 }

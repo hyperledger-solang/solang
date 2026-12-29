@@ -497,12 +497,27 @@ pub fn variable_decl<'a>(
                 ns,
             )?;
 
-            if param.ty.contains_mapping(ns) {
-                // we can't return a mapping
-                ns.diagnostics.push(Diagnostic::decl_error(
-                    def.loc,
-                    "mapping in a struct variable cannot be public".to_string(),
-                ));
+            if let Type::Struct(struct_ty) = &param.ty {
+                let members = struct_ty.accessor_members(ns);
+
+                if members.is_empty() {
+                    ns.diagnostics.push(Diagnostic::decl_error(
+                        def.loc,
+                        format!(
+                            "accessor function cannot return any values, since all members of '{}' are mappings or arrays",
+                            param.ty.to_string(ns)
+                        ),
+                    ));
+                } else if members
+                    .iter()
+                    .any(|(_, member)| member.ty.contains_mapping(ns))
+                {
+                    // we can't return a mapping
+                    ns.diagnostics.push(Diagnostic::decl_error(
+                        def.loc,
+                        "mapping in a struct variable cannot be public".to_string(),
+                    ));
+                }
             }
 
             let (body, returns) =
@@ -712,87 +727,94 @@ fn accessor_body(
     // the struct. This is a particular inconsistency in Solidity which does not apply recursively,
     // i.e. if the struct contains structs, then those values are returned as structs.
     if let Type::Struct(str) = &param.ty {
-        let expr = Arc::new(expr);
+        let members = str.accessor_members(ns);
+        let returns = members.iter().map(|(_, member)| member.clone()).collect();
 
-        if !constant {
-            ty = Type::StorageRef(false, ty.into());
-        }
+        let mut body = Vec::new();
 
-        let var_no = symtable
-            .add(
-                &pt::Identifier {
-                    loc: pt::Loc::Implicit,
-                    name: "_".into(),
-                },
-                ty.clone(),
-                ns,
-                VariableInitializer::Solidity(Some(expr.clone())),
-                VariableUsage::LocalVariable,
-                Some(pt::StorageLocation::Storage(pt::Loc::Implicit)),
-                context,
-            )
-            .unwrap();
-
-        symtable.vars[&var_no].read = true;
-        symtable.vars[&var_no].assigned = true;
-
-        let def = str.definition(ns);
-        let returns = def.fields.clone();
-
-        let list = if constant {
-            def.fields
-                .iter()
-                .enumerate()
-                .map(|(field, param)| Expression::Load {
-                    loc: pt::Loc::Implicit,
-                    ty: param.ty.clone(),
-                    expr: Expression::StructMember {
-                        loc: pt::Loc::Implicit,
-                        ty: Type::Ref(def.fields[field].ty.clone().into()),
-                        expr: Expression::Variable {
-                            loc: pt::Loc::Implicit,
-                            ty: ty.clone(),
-                            var_no,
-                        }
-                        .into(),
-                        field,
-                    }
-                    .into(),
-                })
-                .collect()
+        let struct_expr = if ns.target == Target::Soroban && !constant {
+            // On Soroban a variable cannot hold a storage reference to an element of a mapping or an
+            // array, so each member is read with its full path.
+            expr
         } else {
-            def.fields
-                .iter()
-                .enumerate()
-                .map(|(field, param)| Expression::StorageLoad {
-                    loc: pt::Loc::Implicit,
-                    ty: param.ty.clone(),
-                    expr: Expression::StructMember {
+            let expr = Arc::new(expr);
+
+            if !constant {
+                ty = Type::StorageRef(false, ty.into());
+            }
+
+            let var_no = symtable
+                .add(
+                    &pt::Identifier {
                         loc: pt::Loc::Implicit,
-                        ty: Type::StorageRef(false, def.fields[field].ty.clone().into()),
-                        expr: Expression::Variable {
-                            loc: pt::Loc::Implicit,
-                            ty: ty.clone(),
-                            var_no,
-                        }
-                        .into(),
-                        field,
-                    }
-                    .into(),
-                })
-                .collect()
+                        name: "_".into(),
+                    },
+                    ty.clone(),
+                    ns,
+                    VariableInitializer::Solidity(Some(expr.clone())),
+                    VariableUsage::LocalVariable,
+                    Some(pt::StorageLocation::Storage(pt::Loc::Implicit)),
+                    context,
+                )
+                .unwrap();
+
+            symtable.vars[&var_no].read = true;
+            symtable.vars[&var_no].assigned = true;
+
+            body.push(Statement::VariableDecl(
+                pt::Loc::Implicit,
+                var_no,
+                param,
+                Some(expr),
+            ));
+
+            Expression::Variable {
+                loc: pt::Loc::Implicit,
+                ty,
+                var_no,
+            }
         };
 
-        let body = vec![
-            Statement::VariableDecl(pt::Loc::Implicit, var_no, param, Some(expr)),
-            Statement::Return(
-                pt::Loc::Implicit,
-                Some(Expression::List {
-                    loc: pt::Loc::Implicit,
-                    list,
-                }),
-            ),
-        ];
+        let list = members
+            .into_iter()
+            .map(|(field, member)| {
+                let expr = struct_expr.clone().into();
+
+                if constant {
+                    Expression::Load {
+                        loc: pt::Loc::Implicit,
+                        ty: member.ty.clone(),
+                        expr: Expression::StructMember {
+                            loc: pt::Loc::Implicit,
+                            ty: Type::Ref(member.ty.into()),
+                            expr,
+                            field,
+                        }
+                        .into(),
+                    }
+                } else {
+                    Expression::StorageLoad {
+                        loc: pt::Loc::Implicit,
+                        ty: member.ty.clone(),
+                        expr: Expression::StructMember {
+                            loc: pt::Loc::Implicit,
+                            ty: Type::StorageRef(false, member.ty.into()),
+                            expr,
+                            field,
+                        }
+                        .into(),
+                    }
+                }
+            })
+            .collect();
+
+        body.push(Statement::Return(
+            pt::Loc::Implicit,
+            Some(Expression::List {
+                loc: pt::Loc::Implicit,
+                list,
+            }),
+        ));
 
         (body, returns)
     } else {

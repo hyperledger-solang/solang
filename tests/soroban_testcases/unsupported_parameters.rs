@@ -49,26 +49,6 @@ fn arrays_and_multiple_returns_accepted() {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
-#[test]
-fn struct_public_accessor_is_rejected() {
-    let ns = compile_soroban(
-        r#"contract test {
-    struct Pair { uint64 first; uint64 second; }
-    Pair public pair;
-}"#,
-    );
-
-    let errors = ns
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.level == Level::Error)
-        .collect::<Vec<_>>();
-
-    assert_eq!(errors.len(), 1);
-    assert!(errors.iter().any(|diagnostic| diagnostic.message
-        == "type 'struct test.Pair' is not supported as a Soroban public variable accessor return value"));
-}
-
 // Soroban event-field validation was removed (see the TODO in
 // src/codegen/targets/soroban/mod.rs `validate_contract`): the old gate enforced
 // EVM-derived rules (e.g. reject indexed structs) that don't match Soroban, and the

@@ -78,6 +78,7 @@ mod string_bytes_conversion;
 mod strings;
 mod struct_abi_member_count;
 mod struct_abi_single_field;
+mod struct_getters;
 mod struct_member_count;
 mod struct_nested_abi;
 mod struct_single_field;
