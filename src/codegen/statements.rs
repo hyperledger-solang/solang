@@ -1092,12 +1092,6 @@ fn try_load_and_cast(
 ) -> Expression {
     match expr.ty() {
         Type::StorageRef(_, ty) => {
-            if let Expression::Subscript { array_ty, .. } = &expr {
-                if array_ty.is_storage_bytes() {
-                    return expr.cast(to_ty, ns);
-                }
-            }
-
             if matches!(to_ty, Type::StorageRef(..)) {
                 // If we want a storage reference, there is no need to load from storage
                 return expr.cast(to_ty, ns);

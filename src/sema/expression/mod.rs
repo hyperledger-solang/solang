@@ -170,12 +170,6 @@ impl Expression {
 
         // If it's a storage reference then load the value. The expr is the storage slot
         if let Type::StorageRef(_, r) = from {
-            if let Expression::Subscript { array_ty: ty, .. } = self {
-                if ty.is_storage_bytes() {
-                    return Ok(self.clone());
-                }
-            }
-
             return Expression::StorageLoad {
                 loc: *loc,
                 ty: *r,
