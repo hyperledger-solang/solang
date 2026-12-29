@@ -170,17 +170,195 @@ pub fn expression(
         ast::Expression::Divide {
             loc,
             ty,
+            unchecked,
             left,
             right,
         } => {
             let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
             let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
             if ty.is_signed_int(ns) {
-                Expression::SignedDivide {
-                    loc: *loc,
-                    ty: ty.clone(),
-                    left: Box::new(l),
-                    right: Box::new(r),
+                if ns.target == Target::Soroban {
+                    let l_no = vartab.temp_anonymous(ty);
+                    let r_no = vartab.temp_anonymous(ty);
+                    cfg.add(
+                        vartab,
+                        Instr::Set {
+                            loc: *loc,
+                            res: l_no,
+                            expr: l,
+                        },
+                    );
+                    cfg.add(
+                        vartab,
+                        Instr::Set {
+                            loc: *loc,
+                            res: r_no,
+                            expr: r,
+                        },
+                    );
+                    let l_var = Expression::Variable {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        var_no: l_no,
+                    };
+                    let r_var = Expression::Variable {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        var_no: r_no,
+                    };
+
+                    let bits = ty.bits(ns) as usize;
+                    let min_val = -(BigInt::one() << (bits - 1));
+
+                    if *unchecked {
+                        let res_no = vartab.temp_anonymous(ty);
+                        let check_min = cfg.new_basic_block("usdiv_check_min".to_string());
+                        let wrap_block = cfg.new_basic_block("usdiv_wrap".to_string());
+                        let div_block = cfg.new_basic_block("usdiv_do".to_string());
+                        let done_block = cfg.new_basic_block("usdiv_done".to_string());
+
+                        vartab.new_dirty_tracker();
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
+                                    loc: *loc,
+                                    left: Box::new(r_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: BigInt::from(-1),
+                                    }),
+                                },
+                                true_block: check_min,
+                                false_block: div_block,
+                            },
+                        );
+
+                        cfg.set_basic_block(check_min);
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
+                                    loc: *loc,
+                                    left: Box::new(l_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: min_val.clone(),
+                                    }),
+                                },
+                                true_block: wrap_block,
+                                false_block: div_block,
+                            },
+                        );
+
+                        cfg.set_basic_block(wrap_block);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
+                                loc: *loc,
+                                res: res_no,
+                                expr: Expression::NumberLiteral {
+                                    loc: *loc,
+                                    ty: ty.clone(),
+                                    value: min_val,
+                                },
+                            },
+                        );
+                        cfg.add(vartab, Instr::Branch { block: done_block });
+
+                        cfg.set_basic_block(div_block);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
+                                loc: *loc,
+                                res: res_no,
+                                expr: Expression::SignedDivide {
+                                    loc: *loc,
+                                    ty: ty.clone(),
+                                    left: Box::new(l_var),
+                                    right: Box::new(r_var),
+                                },
+                            },
+                        );
+                        cfg.add(vartab, Instr::Branch { block: done_block });
+
+                        cfg.set_basic_block(done_block);
+                        cfg.set_phis(done_block, vartab.pop_dirty_tracker());
+
+                        Expression::Variable {
+                            loc: *loc,
+                            ty: ty.clone(),
+                            var_no: res_no,
+                        }
+                    } else {
+                        let check_min = cfg.new_basic_block("sdiv_check_min".to_string());
+                        let overflow_block = cfg.new_basic_block("sdiv_overflow".to_string());
+                        let ok_block = cfg.new_basic_block("sdiv_ok".to_string());
+
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
+                                    loc: *loc,
+                                    left: Box::new(r_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: BigInt::from(-1),
+                                    }),
+                                },
+                                true_block: check_min,
+                                false_block: ok_block,
+                            },
+                        );
+
+                        cfg.set_basic_block(check_min);
+                        cfg.add(
+                            vartab,
+                            Instr::BranchCond {
+                                cond: Expression::Equal {
+                                    loc: *loc,
+                                    left: Box::new(l_var.clone()),
+                                    right: Box::new(Expression::NumberLiteral {
+                                        loc: *loc,
+                                        ty: ty.clone(),
+                                        value: min_val,
+                                    }),
+                                },
+                                true_block: overflow_block,
+                                false_block: ok_block,
+                            },
+                        );
+
+                        cfg.set_basic_block(overflow_block);
+                        log_runtime_error(
+                            opt.log_runtime_errors,
+                            "math overflow",
+                            *loc,
+                            cfg,
+                            vartab,
+                            ns,
+                        );
+                        let error = SolidityError::Panic(PanicCode::MathOverflow);
+                        assert_failure(loc, error, ns, cfg, vartab);
+
+                        cfg.set_basic_block(ok_block);
+                        Expression::SignedDivide {
+                            loc: *loc,
+                            ty: ty.clone(),
+                            left: Box::new(l_var),
+                            right: Box::new(r_var),
+                        }
+                    }
+                } else {
+                    Expression::SignedDivide {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        left: Box::new(l),
+                        right: Box::new(r),
+                    }
                 }
             } else {
                 Expression::UnsignedDivide {
@@ -393,99 +571,54 @@ pub fn expression(
             )),
             signed: *sign,
         },
-        ast::Expression::Equal { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
-            if ns.target == Target::Soroban && l.ty().is_address() {
-                return soroban_address_compare(loc, l, r, true, cfg, vartab);
-            }
-            Expression::Equal {
-                loc: *loc,
-                left: Box::new(l),
-                right: Box::new(r),
-            }
-        }
-        ast::Expression::NotEqual { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
-            if ns.target == Target::Soroban && l.ty().is_address() {
-                return soroban_address_compare(loc, l, r, false, cfg, vartab);
-            }
-            Expression::NotEqual {
-                loc: *loc,
-                left: Box::new(l),
-                right: Box::new(r),
-            }
-        }
-        ast::Expression::More { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
+        ast::Expression::Equal { loc, left, right }
+        | ast::Expression::NotEqual { loc, left, right }
+        | ast::Expression::More { loc, left, right }
+        | ast::Expression::MoreEqual { loc, left, right }
+        | ast::Expression::Less { loc, left, right }
+        | ast::Expression::LessEqual { loc, left, right } => {
+            let left = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
+            let right = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
+            let (left, right) = if ns.target == Target::Soroban && left.ty().is_address() {
+                soroban_address_compare(loc, left, right, cfg, vartab)
+            } else {
+                (left, right)
+            };
 
-            Expression::More {
-                loc: *loc,
-                signed: l.ty().is_signed_int(ns),
-                left: Box::new(l),
-                right: Box::new(r),
+            let loc = *loc;
+            let signed = left.ty().is_signed_int(ns);
+            let left = Box::new(left);
+            let right = Box::new(right);
+            match expr {
+                ast::Expression::Equal { .. } => Expression::Equal { loc, left, right },
+                ast::Expression::NotEqual { .. } => Expression::NotEqual { loc, left, right },
+                ast::Expression::More { .. } => Expression::More {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                ast::Expression::MoreEqual { .. } => Expression::MoreEqual {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                ast::Expression::Less { .. } => Expression::Less {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                ast::Expression::LessEqual { .. } => Expression::LessEqual {
+                    loc,
+                    signed,
+                    left,
+                    right,
+                },
+                _ => unreachable!(),
             }
         }
-        ast::Expression::MoreEqual { loc, left, right } => Expression::MoreEqual {
-            loc: *loc,
-            signed: left.ty().is_signed_int(ns),
-            left: Box::new(expression(
-                left,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-            right: Box::new(expression(
-                right,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-        },
-        ast::Expression::Less { loc, left, right } => {
-            let l = expression(left, cfg, contract_no, func, ns, vartab, opt, target);
-            let r = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
-            Expression::Less {
-                loc: *loc,
-                signed: l.ty().is_signed_int(ns),
-                left: Box::new(l),
-                right: Box::new(r),
-            }
-        }
-        ast::Expression::LessEqual { loc, left, right } => Expression::LessEqual {
-            loc: *loc,
-            signed: left.ty().is_signed_int(ns),
-            left: Box::new(expression(
-                left,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-            right: Box::new(expression(
-                right,
-                cfg,
-                contract_no,
-                func,
-                ns,
-                vartab,
-                opt,
-                target,
-            )),
-        },
         ast::Expression::ConstantVariable {
             contract_no: Some(var_contract_no),
             var_no,
@@ -1123,7 +1256,29 @@ pub fn expression(
             } else if matches!(to, Type::String | Type::DynamicBytes)
                 && matches!(expr.ty(), Type::String | Type::DynamicBytes)
             {
-                expression(expr, cfg, contract_no, func, ns, vartab, opt, target)
+                let inner = expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
+
+                // `string` and `bytes` share a memory representation, so the conversion is
+                // free. On Soroban they become different host objects (String and Bytes) when
+                // stored, emitted or passed on, so the target type has to be kept.
+                // A variable keeps its identity (so that `bytes(s).push(..)` still pushes to
+                // it) and only takes the new type.
+                if ns.target == Target::Soroban && inner.ty() != *to {
+                    match inner {
+                        Expression::Variable { loc, var_no, .. } => Expression::Variable {
+                            loc,
+                            ty: to.clone(),
+                            var_no,
+                        },
+                        inner => Expression::Cast {
+                            loc: *loc,
+                            ty: to.clone(),
+                            expr: Box::new(inner),
+                        },
+                    }
+                } else {
+                    inner
+                }
             } else {
                 Expression::Cast {
                     loc: *loc,
@@ -1235,27 +1390,67 @@ pub fn expression(
                 target.storage_array_pop(loc, args, &ty[0], cfg, contract_no, func, ns, vartab, opt)
             } else {
                 let address_res = vartab.temp_anonymous(&ty[0]);
-
-                let array_pos =
-                    match expression(&args[0], cfg, contract_no, func, ns, vartab, opt, target) {
-                        Expression::Variable { var_no, .. } => {
-                            vartab.set_dirty(var_no);
-
-                            var_no
-                        }
-                        _ => unreachable!(),
-                    };
+                let array_expr =
+                    expression(&args[0], cfg, contract_no, func, ns, vartab, opt, target);
+                let array_ty = args[0].ty();
+                let (array_pos, ref_dest) = match (&array_expr, &array_ty) {
+                    (Expression::Variable { var_no, .. }, _) => {
+                        vartab.set_dirty(*var_no);
+                        (*var_no, None)
+                    }
+                    (_, Type::Ref(inner_ty)) => {
+                        let tmp = vartab.temp_anonymous(inner_ty);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
+                                loc: *loc,
+                                res: tmp,
+                                expr: Expression::Load {
+                                    loc: *loc,
+                                    ty: inner_ty.as_ref().clone(),
+                                    expr: Box::new(array_expr.clone()),
+                                },
+                            },
+                        );
+                        (tmp, Some((array_expr, inner_ty.as_ref().clone())))
+                    }
+                    _ => {
+                        let tmp = vartab.temp_anonymous(&array_ty);
+                        cfg.add(
+                            vartab,
+                            Instr::Set {
+                                loc: *loc,
+                                res: tmp,
+                                expr: array_expr,
+                            },
+                        );
+                        (tmp, None)
+                    }
+                };
 
                 cfg.add(
                     vartab,
                     Instr::PopMemory {
                         res: address_res,
-                        ty: args[0].ty(),
+                        ty: array_ty.deref_memory().clone(),
                         array: array_pos,
                         loc: *loc,
                     },
                 );
                 cfg.modify_temp_array_length(*loc, true, array_pos, vartab);
+                if let Some((dest, inner_ty)) = ref_dest {
+                    cfg.add(
+                        vartab,
+                        Instr::Store {
+                            dest,
+                            data: Expression::Variable {
+                                loc: Loc::Codegen,
+                                ty: inner_ty,
+                                var_no: array_pos,
+                            },
+                        },
+                    );
+                }
 
                 Expression::Variable {
                     loc: *loc,
@@ -1555,24 +1750,65 @@ fn memory_array_push(
     target: &dyn TargetCodegen,
 ) -> Expression {
     let address_res = vartab.temp_anonymous(ty);
-    let array_pos = match expression(array, cfg, contract_no, func, ns, vartab, opt, target) {
-        Expression::Variable { var_no, .. } => {
-            vartab.set_dirty(var_no);
-
-            var_no
+    let array_expr = expression(array, cfg, contract_no, func, ns, vartab, opt, target);
+    let array_ty = array.ty();
+    let (array_pos, ref_dest) = match (&array_expr, &array_ty) {
+        (Expression::Variable { var_no, .. }, _) => {
+            vartab.set_dirty(*var_no);
+            (*var_no, None)
         }
-        _ => unreachable!(),
+        (_, Type::Ref(inner_ty)) => {
+            let tmp = vartab.temp_anonymous(inner_ty);
+            cfg.add(
+                vartab,
+                Instr::Set {
+                    loc: *loc,
+                    res: tmp,
+                    expr: Expression::Load {
+                        loc: *loc,
+                        ty: inner_ty.as_ref().clone(),
+                        expr: Box::new(array_expr.clone()),
+                    },
+                },
+            );
+            (tmp, Some((array_expr, inner_ty.as_ref().clone())))
+        }
+        _ => {
+            let tmp = vartab.temp_anonymous(&array_ty);
+            cfg.add(
+                vartab,
+                Instr::Set {
+                    loc: *loc,
+                    res: tmp,
+                    expr: array_expr,
+                },
+            );
+            (tmp, None)
+        }
     };
     cfg.add(
         vartab,
         Instr::PushMemory {
             res: address_res,
-            ty: array.ty(),
+            ty: array_ty.deref_memory().clone(),
             array: array_pos,
             value: Box::new(value),
         },
     );
     cfg.modify_temp_array_length(*loc, false, array_pos, vartab);
+    if let Some((dest, inner_ty)) = ref_dest {
+        cfg.add(
+            vartab,
+            Instr::Store {
+                dest,
+                data: Expression::Variable {
+                    loc: Loc::Codegen,
+                    ty: inner_ty,
+                    var_no: array_pos,
+                },
+            },
+        );
+    }
 
     Expression::Variable {
         loc: *loc,
@@ -2157,6 +2393,40 @@ fn abi_encode_call(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> Expression {
+    // Soroban calls a function by name, so the payload for `address.call` is the name of the
+    // function followed by the arguments, the same as `abi.encode("name", args...)`. Use the
+    // name the callee exports (the same rule as typed external calls and soroban/dispatch.rs).
+    if ns.target == Target::Soroban {
+        if let Some(
+            ast::Expression::ExternalFunction { function_no, .. }
+            | ast::Expression::InternalFunction { function_no, .. },
+        ) = args.first()
+        {
+            let dest_func = &ns.functions[*function_no];
+            let name = match dest_func.contract_no {
+                Some(no) if dest_func.mangled_name_contracts.contains(&no) => {
+                    dest_func.mangled_name.clone()
+                }
+                _ => dest_func.id.name.clone(),
+            };
+
+            let mut encode_args = vec![Expression::BytesLiteral {
+                loc: *loc,
+                ty: Type::String,
+                value: name.into_bytes(),
+            }];
+            encode_args.extend(
+                args[1..]
+                    .iter()
+                    .map(|v| expression(v, cfg, contract_no, func, ns, vartab, opt, target)),
+            );
+
+            return target
+                .abi_encode(loc, encode_args, ns, vartab, cfg, false)
+                .0;
+        }
+    }
+
     let mut args_iter = args.iter();
     let selector = expression(
         &ast::Expression::Builtin {
@@ -3451,7 +3721,10 @@ pub fn emit_function_call(
                     args.insert(
                         0,
                         Expression::BytesLiteral {
-                            loc: *loc,
+                            // Loc::Codegen marks this as the compiler-generated
+                            // callee name, which soroban_encode emits as a
+                            // Symbol rather than a String object.
+                            loc: pt::Loc::Codegen,
                             ty: Type::String,
                             value: name.into_bytes(),
                         },

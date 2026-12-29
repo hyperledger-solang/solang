@@ -943,13 +943,8 @@ impl Display for pt::Statement {
             }
             Self::For(_, init, cond, expr, block) => {
                 f.write_str("for (")?;
-                // edge case, don't write semicolon on a variable definition
-                match init.as_deref() {
-                    Some(var @ pt::Statement::VariableDefinition(..)) => var.fmt(f),
-                    Some(stmt) => {
-                        stmt.fmt(f)?;
-                        f.write_char(';')
-                    }
+                match init {
+                    Some(stmt) => stmt.fmt(f),
                     None => f.write_char(';'),
                 }?;
                 write_opt!(f, ' ', cond);
@@ -1627,6 +1622,16 @@ mod tests {
         // TODO: Test parsing back into an item
         // let parsed = ;
         // assert_eq!(parsed, item, "failed to parse display back into an item: {expected}");
+    }
+
+    #[test]
+    fn display_for_expression_initializer() {
+        let source = "function f() pure { uint256 i; for (i = 0; i < 3; ++i) {} }";
+        let (unit, _) = crate::parse(source, 0).unwrap();
+        let rendered = unit.to_string();
+
+        assert!(rendered.contains("for (i = 0; i < 3; ++i)"), "{rendered}");
+        crate::parse(&rendered, 0).unwrap();
     }
 
     #[test]
