@@ -1405,9 +1405,6 @@ pub(crate) fn soroban_storage_assign(
     } = left
     {
         if array_ty.is_storage_bytes() {
-            if !is_descent_storage_expr(array) {
-                return None;
-            }
             let val_ty = cfg_right.ty();
             let pos = vartab.temp_anonymous(&val_ty);
             cfg.add(
