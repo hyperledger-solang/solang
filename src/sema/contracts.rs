@@ -211,6 +211,8 @@ pub fn resolve_base_contracts(
     }
 
     ns.diagnostics.extend(diagnostics);
+
+    check_linearization(contracts, ns);
 }
 
 /// Resolve the base contracts list and check for cycles. Returns true if no
@@ -262,12 +264,22 @@ fn resolve_base_args(contracts: &[ContractDefinition], file_no: usize, ns: &mut 
 }
 
 impl ast::Namespace {
-    /// base contracts in depth-first post-order
+    /// The contract itself and all its bases, from the most base-like to the most derived
+    /// contract. This is the C3 linearization which the Solidity language prescribes, so it is
+    /// the order in which constructors run and in which state variables are laid out:
+    /// `contract C is A, B` gives `A, B, C`.
     pub fn contract_bases(&self, contract_no: usize) -> Vec<usize> {
+        if let Some(mut order) = linearize_bases(contract_no, self) {
+            order.reverse();
+            return order;
+        }
+
+        // There is no valid order. This is an error, see `check_linearization()`. Use depth-first
+        // post-order, so that the rest of the contract can still be resolved.
         let mut order = Vec::new();
 
         fn base(contract_no: usize, order: &mut Vec<usize>, ns: &ast::Namespace) {
-            for b in ns.contracts[contract_no].bases.iter().rev() {
+            for b in &ns.contracts[contract_no].bases {
                 base(b.contract_no, order, ns);
             }
 
@@ -279,6 +291,71 @@ impl ast::Namespace {
         base(contract_no, &mut order, self);
 
         order
+    }
+}
+
+/// C3 linearization of a contract and its bases, from the most derived to the most base-like
+/// contract. Returns `None` if there is no order which satisfies all the base lists.
+fn linearize_bases(contract_no: usize, ns: &ast::Namespace) -> Option<Vec<usize>> {
+    // The bases are given from most base-like to most derived
+    let bases: Vec<usize> = ns.contracts[contract_no]
+        .bases
+        .iter()
+        .rev()
+        .map(|base| base.contract_no)
+        .collect();
+
+    let mut to_merge = bases
+        .iter()
+        .map(|base_no| linearize_bases(*base_no, ns))
+        .collect::<Option<Vec<_>>>()?;
+    to_merge.push(bases);
+
+    let mut order = vec![contract_no];
+
+    loop {
+        to_merge.retain(|list| !list.is_empty());
+
+        if to_merge.is_empty() {
+            return Some(order);
+        }
+
+        // The next contract is the first one which does not have to come after another one
+        let next = to_merge
+            .iter()
+            .map(|list| list[0])
+            .find(|no| !to_merge.iter().any(|list| list[1..].contains(no)))?;
+
+        order.push(next);
+
+        for list in &mut to_merge {
+            list.retain(|no| *no != next);
+        }
+    }
+}
+
+/// Check that the bases of each contract can be ordered, for example `contract C is A, X` is not
+/// possible if `A` has `X` as a base.
+fn check_linearization(contracts: &[ContractDefinition], ns: &mut ast::Namespace) {
+    for ContractDefinition { contract_no, .. } in contracts {
+        let contract_no = *contract_no;
+        let contract = &ns.contracts[contract_no];
+
+        // If the problem is in one of the bases, then it is reported there
+        if contract
+            .bases
+            .iter()
+            .all(|base| linearize_bases(base.contract_no, ns).is_some())
+            && linearize_bases(contract_no, ns).is_none()
+        {
+            ns.diagnostics.push(ast::Diagnostic::error(
+                contract.id.loc,
+                format!(
+                    "the base contracts of '{}' cannot be ordered, they must be listed from most base-like to most derived",
+                    contract.id
+                ),
+            ));
+        }
     }
 }
 

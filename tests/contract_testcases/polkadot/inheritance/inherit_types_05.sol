@@ -18,5 +18,5 @@ contract a is b, c {
 
 // ---- Expect: diagnostics ----
 // error: 1:1-6:2: contracts without public storage or functions are not allowed on Polkadot. Consider declaring this contract abstract: 'abstract contract b'
-// error: 2:12-15: already defined 'foo'
-// 	note 9:10-13: previous definition of 'foo'
+// error: 9:10-13: already defined 'foo'
+// 	note 2:12-15: previous definition of 'foo'

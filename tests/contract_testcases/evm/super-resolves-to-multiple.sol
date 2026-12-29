@@ -15,7 +15,7 @@ abstract contract b2 {
 
 contract a is b1, b2 {
     function baz() public returns (uint64) {
-        // this will return 100
+        // this will return 200
         return super.foo(1);
     }
 
@@ -26,5 +26,5 @@ contract a is b1, b2 {
 
 // ---- Expect: diagnostics ----
 // error: 19:16-28: function call can be resolved to multiple functions
-// 	note 2:5-4:6: candidate function
+// 	note 8:5-10:6: candidate function
 // 	note 11:5-13:6: candidate function
