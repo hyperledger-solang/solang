@@ -57,30 +57,18 @@ fn find_writable_vectors(
             // Call and return do not take slices
             Instr::Return { value: args } | Instr::Call { args, .. } => {
                 for arg in args {
-                    if let Expression::Variable { var_no, .. } = arg {
-                        if let Some(entry) = vars.get_mut(var_no) {
-                            writable.extend(entry.keys());
-                        }
-                    }
+                    mark_expr_vars_writable(arg, vars, writable);
                 }
 
                 apply_transfers(&block.transfers[instr_no], vars, writable);
             }
             Instr::PushMemory { value, .. } => {
-                if let Expression::Variable { var_no, .. } = value.as_ref() {
-                    if let Some(entry) = vars.get_mut(var_no) {
-                        writable.extend(entry.keys());
-                    }
-                }
+                mark_expr_vars_writable(value.as_ref(), vars, writable);
 
                 apply_transfers(&block.transfers[instr_no], vars, writable);
             }
             Instr::Store { data, .. } => {
-                if let Expression::Variable { var_no, .. } = data {
-                    if let Some(entry) = vars.get_mut(var_no) {
-                        writable.extend(entry.keys());
-                    }
-                }
+                mark_expr_vars_writable(data, vars, writable);
 
                 apply_transfers(&block.transfers[instr_no], vars, writable);
             }
@@ -96,9 +84,14 @@ fn find_writable_vectors(
 
                 apply_transfers(&block.transfers[instr_no], vars, writable);
             }
+            Instr::Set { expr, .. } => {
+                // Array and struct literals store vector pointers, not slices.
+                mark_aggregate_vars_writable(expr, vars, writable);
+
+                apply_transfers(&block.transfers[instr_no], vars, writable);
+            }
             // These instructions are fine with vectors
-            Instr::Set { .. }
-            | Instr::Nop
+            Instr::Nop
             | Instr::ReturnCode { .. }
             | Instr::Branch { .. }
             | Instr::BranchCond { .. }
@@ -123,6 +116,55 @@ fn find_writable_vectors(
                 apply_transfers(&block.transfers[instr_no], vars, writable);
             }
         }
+    }
+}
+
+fn mark_aggregate_vars_writable(
+    expr: &Expression,
+    vars: &IndexMap<usize, IndexMap<Def, bool>>,
+    writable: &mut HashSet<Def>,
+) {
+    match expr {
+        Expression::ArrayLiteral { values, .. }
+        | Expression::ConstArrayLiteral { values, .. }
+        | Expression::StructLiteral { values, .. } => {
+            for value in values {
+                mark_expr_vars_writable(value, vars, writable);
+            }
+        }
+        Expression::Cast { expr, .. }
+        | Expression::BytesCast { expr, .. }
+        | Expression::Load { expr, .. } => {
+            mark_aggregate_vars_writable(expr, vars, writable);
+        }
+        _ => {}
+    }
+}
+
+fn mark_expr_vars_writable(
+    expr: &Expression,
+    vars: &IndexMap<usize, IndexMap<Def, bool>>,
+    writable: &mut HashSet<Def>,
+) {
+    match expr {
+        Expression::Variable { var_no, .. } => {
+            if let Some(entry) = vars.get(var_no) {
+                writable.extend(entry.keys());
+            }
+        }
+        Expression::ArrayLiteral { values, .. }
+        | Expression::ConstArrayLiteral { values, .. }
+        | Expression::StructLiteral { values, .. } => {
+            for value in values {
+                mark_expr_vars_writable(value, vars, writable);
+            }
+        }
+        Expression::Cast { expr, .. }
+        | Expression::BytesCast { expr, .. }
+        | Expression::Load { expr, .. } => {
+            mark_expr_vars_writable(expr, vars, writable);
+        }
+        _ => {}
     }
 }
 

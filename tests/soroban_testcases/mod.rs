@@ -52,6 +52,7 @@ mod example_upgradeable_contract;
 mod external_call_literals;
 mod i128_u128;
 mod i256_u256;
+mod inline_array_strings;
 mod keccak256;
 mod liquidity_pool;
 mod mappings;
