@@ -90,6 +90,7 @@ mod to_xdr;
 mod token;
 mod try_catch;
 mod ttl;
+mod tuple_assignment_order;
 mod udvt;
 mod unchecked_sdiv_min_neg1;
 mod unsupported_parameters;
