@@ -1322,6 +1322,8 @@ pub fn process_side_effects_expressions(
             kind: ast::Builtin::PayableSend
             | ast::Builtin::ArrayPush
             | ast::Builtin::ArrayPop
+            // A slice reverts if it is out of bounds
+            | ast::Builtin::ArraySlice
             // PayableTransfer, Revert, Require and SelfDestruct do not occur inside an expression
             // for they return no value. They should not bother the unused variable elimination.
             | ast::Builtin::PayableTransfer

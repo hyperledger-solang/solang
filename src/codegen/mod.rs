@@ -17,6 +17,7 @@ pub(crate) use optimize::undefined_variable;
 pub(crate) use optimize::unused_variable;
 pub(crate) use optimize::vector_to_slice;
 pub mod revert;
+mod slice;
 pub(crate) mod statements;
 mod storage;
 pub(crate) mod targets;

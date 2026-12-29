@@ -1626,3 +1626,60 @@ fn abi_decode_dynamic_array3() {
 
     runtime.function("decode_empty", vec![]);
 }
+
+#[test]
+fn calldata_slices() {
+    let mut runtime = build_solidity(
+        r#"contract slices {
+            struct S {
+                uint64 a;
+                uint32[2] b;
+            }
+
+            function part(bytes calldata x, uint256 s, uint256 e) public returns (bytes) {
+                return x[s:e];
+            }
+
+            function words(uint16[] calldata x, uint256 s) public returns (uint16[]) {
+                return x[s:][1:];
+            }
+
+            function structs(S[] calldata x) public returns (uint64) {
+                S[] calldata y = x[1:3];
+
+                return y[0].a * 100 + y[1].b[1] * 10 + y.length;
+            }
+        }"#,
+    );
+
+    #[derive(Encode, Decode, Debug, PartialEq)]
+    struct S {
+        a: u64,
+        b: [u32; 2],
+    }
+
+    let part = |s: u64, e: u64| (vec![1u8, 2, 3, 4], U256::from(s), U256::from(e)).encode();
+
+    runtime.function("part", part(1, 3));
+    assert_eq!(runtime.output(), vec![2u8, 3].encode());
+
+    runtime.function("part", part(4, 4));
+    assert_eq!(runtime.output(), Vec::<u8>::new().encode());
+
+    runtime.function_expect_failure("part", part(1, 5));
+    runtime.function_expect_failure("part", part(3, 2));
+
+    runtime.function("words", (vec![1u16, 2, 3, 4], U256::from(1)).encode());
+    assert_eq!(runtime.output(), vec![3u16, 4].encode());
+
+    runtime.function_expect_failure("words", (vec![1u16, 2, 3, 4], U256::from(4)).encode());
+
+    let structs: Vec<S> = (0..4u32)
+        .map(|i| S {
+            a: i.into(),
+            b: [0, i],
+        })
+        .collect();
+    runtime.function("structs", structs.encode());
+    assert_eq!(runtime.output(), 122u64.encode());
+}

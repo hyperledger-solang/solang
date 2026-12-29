@@ -12,6 +12,7 @@ use super::{
 use crate::codegen::array_boundary::handle_array_assign;
 use crate::codegen::constructor::call_constructor;
 use crate::codegen::interface::TargetCodegen;
+use crate::codegen::slice::array_slice;
 use crate::codegen::targets::polkadot::return_code as polkadot;
 use crate::codegen::targets::soroban::bytes::{
     soroban_bytes_length, soroban_bytes_subscript_read, soroban_strings_length,
@@ -2491,6 +2492,9 @@ fn expr_builtin(
     target: &dyn TargetCodegen,
 ) -> Expression {
     match builtin {
+        ast::Builtin::ArraySlice => {
+            array_slice(loc, args, cfg, contract_no, func, ns, vartab, opt, target)
+        }
         ast::Builtin::WriteInt8
         | ast::Builtin::WriteInt16LE
         | ast::Builtin::WriteInt32LE
