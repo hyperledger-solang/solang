@@ -36,23 +36,27 @@ pub fn function_dispatch(
             Some(no) => ASTFunction::SolidityFunction(no),
             None => cfg.function_no,
         };
-        let wrapper_name = if cfg.public {
-            if cfg.name.contains("constructor") {
-                "__constructor".to_string()
-            } else {
-                let function = match function_no {
-                    ASTFunction::SolidityFunction(no) => &ns.functions[no],
-                    _ => unreachable!(),
-                };
-
-                if function.mangled_name_contracts.contains(&contract_no) {
-                    function.mangled_name.clone()
-                } else {
-                    function.id.name.clone()
-                }
-            }
-        } else {
+        if !cfg.public {
             continue;
+        }
+        let is_constructor = if let ASTFunction::SolidityFunction(no) = function_no {
+            ns.functions[no].ty == pt::FunctionTy::Constructor
+        } else {
+            cfg.ty == pt::FunctionTy::Constructor
+        };
+        let wrapper_name = if is_constructor {
+            "__constructor".to_string()
+        } else {
+            let function = match function_no {
+                ASTFunction::SolidityFunction(no) => &ns.functions[no],
+                _ => unreachable!(),
+            };
+
+            if function.mangled_name_contracts.contains(&contract_no) {
+                function.mangled_name.clone()
+            } else {
+                function.id.name.clone()
+            }
         };
 
         let mut wrapper_cfg = ControlFlowGraph::new(wrapper_name.to_string(), ASTFunction::None);
@@ -102,7 +106,7 @@ pub fn function_dispatch(
         let decoded = decode_args(&mut wrapper_cfg, &mut vartab, ns);
 
         // call storage initializer if needed
-        if wrapper_cfg.name == "__constructor" {
+        if is_constructor {
             let placeholder = Instr::Call {
                 res: vec![],
                 call: InternalCallTy::HostFunction {
@@ -114,19 +118,17 @@ pub fn function_dispatch(
             wrapper_cfg.add(&mut vartab, placeholder);
 
             // check if constructor exists. If it does, we need to call it
-            if let ASTFunction::SolidityFunction(_) = cfg.function_no {
+            if let ASTFunction::SolidityFunction(_) = function_no {
                 // add a call to the constructor
                 let placeholder = Instr::Call {
-                    res: call_returns.clone(),
+                    res: call_returns,
                     call: InternalCallTy::Static { cfg_no },
                     return_tys: vec![],
-                    args: decoded.clone(),
+                    args: decoded,
                 };
                 wrapper_cfg.add(&mut vartab, placeholder);
-            };
-        }
-
-        if wrapper_cfg.name != "__constructor" {
+            }
+        } else {
             let placeholder = Instr::Call {
                 res: call_returns,
                 call: InternalCallTy::Static { cfg_no },
