@@ -34,4 +34,4 @@ contract Y2 is X2 {
 // ---- Expect: diagnostics ----
 // error: 3:14-22: global variable has no bases contracts to override
 // error: 6:29-32: 'meh' does not override anything
-// error: 28:21-33: function 'foo' missing overrides 'B2', specify 'override(B2,A2)'
+// error: 28:21-33: function 'foo' missing overrides 'B2', specify 'override(A2,B2)'
