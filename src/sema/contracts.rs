@@ -13,13 +13,14 @@ use crate::sema::ast::SolanaAccount;
 use crate::sema::expression::constructor::match_constructor_to_args;
 use crate::{sema::ast::Namespace, sema::unused_variable::emit_warning_local_variable};
 use indexmap::{IndexMap, IndexSet};
+use itertools::Itertools;
 use num_bigint::BigInt;
 use num_traits::Zero;
 use once_cell::unsync::OnceCell;
 use solang_parser::diagnostics::{Diagnostic, Note};
 use solang_parser::pt::FunctionTy;
 use solang_parser::pt::{self, CodeLocation};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::convert::TryInto;
 use tiny_keccak::{Hasher, Keccak};
 
@@ -292,6 +293,74 @@ impl ast::Namespace {
 
         order
     }
+
+    /// Look up the function which an `Expression::InternalFunction` refers to, in the code of the
+    /// contract `contract_no`. That contract may be derived from the one with the expression.
+    ///
+    /// * A virtual function is the last function which overrides it.
+    /// * `super.f` is the next function in the order of the base contracts, after the contract
+    ///   which uses `super`. That may be a function of a contract which is not a base of the
+    ///   contract which uses `super`, if a contract is derived from both.
+    pub fn internal_function(
+        &self,
+        contract_no: usize,
+        function_no: usize,
+        signature: Option<&str>,
+        super_of: Option<usize>,
+    ) -> usize {
+        match (signature, super_of) {
+            (Some(signature), None) => *self.contracts[contract_no].virtual_functions[signature]
+                .last()
+                .unwrap(),
+            (Some(signature), Some(super_of)) => self
+                .contract_bases(contract_no)
+                .into_iter()
+                .rev()
+                .skip_while(|base_no| *base_no != super_of)
+                .skip(1)
+                .find_map(|base_no| self.declared_function(base_no, signature, true))
+                .unwrap_or(function_no),
+            (None, _) => function_no,
+        }
+    }
+
+    /// Find the function with the signature which is declared in a contract, not in its bases
+    fn declared_function(
+        &self,
+        contract_no: usize,
+        signature: &str,
+        has_body: bool,
+    ) -> Option<usize> {
+        self.contracts[contract_no]
+            .functions
+            .iter()
+            .copied()
+            .find(|function_no| {
+                let func = &self.functions[*function_no];
+
+                func.ty != pt::FunctionTy::Constructor
+                    && func.signature == signature
+                    && (func.has_body || !has_body)
+            })
+    }
+
+    /// The functions which a function with this signature in `contract_no` overrides: for each
+    /// direct base, the function it declares or else the functions it inherits. These are the
+    /// contracts which an override list must have, for example `override(A, B)`.
+    fn overridden_functions(&self, contract_no: usize, signature: &str) -> IndexMap<usize, usize> {
+        let mut functions = IndexMap::new();
+
+        for base in &self.contracts[contract_no].bases {
+            match self.declared_function(base.contract_no, signature, false) {
+                Some(function_no) => {
+                    functions.insert(base.contract_no, function_no);
+                }
+                None => functions.extend(self.overridden_functions(base.contract_no, signature)),
+            }
+        }
+
+        functions
+    }
 }
 
 /// C3 linearization of a contract and its bases, from the most derived to the most base-like
@@ -434,10 +503,31 @@ fn check_inheritance(contract_no: usize, ns: &mut ast::Namespace) {
 
             let signature = cur.signature.to_owned();
 
-            if let Some(entry) = override_needed.get(&signature) {
+            let overridden = ns.overridden_functions(base_contract_no, &signature);
+
+            // Unrelated contracts declare this function, and this contract is not derived from all of
+            // them. As a compromise, a function without override implements an unrelated interface.
+            let overrides_some = override_needed.get(&signature).is_some_and(|entry| {
+                (entry.len() > 1
+                    || cur.is_override.is_none() && !ns.contracts[entry[0].0].is_interface())
+                    && entry
+                        .iter()
+                        .any(|(base_no, _)| !is_base(*base_no, base_contract_no, ns))
+            });
+
+            if overrides_some {
+                // A more derived contract has to override this function and the remaining ones
+                let entry = override_needed.get_mut(&signature).unwrap();
+
+                entry.retain(|(base_no, _)| !is_base(*base_no, base_contract_no, ns));
+                entry.push((base_contract_no, function_no));
+            } else if let Some(entry) = override_needed.get(&signature) {
                 let non_virtual = entry
                     .iter()
-                    .filter_map(|(_, function_no)| {
+                    .map(|(_, function_no)| function_no)
+                    .chain(overridden.values())
+                    .unique()
+                    .filter_map(|function_no| {
                         let func = &ns.functions[*function_no];
 
                         if func.is_virtual {
@@ -465,14 +555,13 @@ fn check_inheritance(contract_no: usize, ns: &mut ast::Namespace) {
                     ));
                 }
 
-                let source_override = entry
-                    .iter()
-                    .map(|(contract_no, _)| -> &str { &ns.contracts[*contract_no].id.name })
-                    .collect::<Vec<&str>>()
+                let source_override = overridden
+                    .keys()
+                    .map(|contract_no| -> &str { &ns.contracts[*contract_no].id.name })
                     .join(",");
 
                 if let Some((loc, override_specified)) = &cur.is_override {
-                    if override_specified.is_empty() && entry.len() > 1 {
+                    if override_specified.is_empty() && entry.len() > 1 && overridden.len() > 1 {
                         diagnostics.push(ast::Diagnostic::error(
                             *loc,
                             format!(
@@ -481,18 +570,17 @@ fn check_inheritance(contract_no: usize, ns: &mut ast::Namespace) {
                             ),
                         ));
                     } else {
-                        let override_specified: HashSet<usize> =
-                            override_specified.iter().copied().collect();
-                        let override_needed: HashSet<usize> =
-                            entry.iter().map(|(contract_no, _)| *contract_no).collect();
-
                         // List of contract which should have been specified
-                        let missing: Vec<String> = override_needed
-                            .difference(&override_specified)
+                        let missing: Vec<String> = overridden
+                            .keys()
+                            .filter(|contract_no| !override_specified.contains(contract_no))
                             .map(|contract_no| ns.contracts[*contract_no].id.name.to_owned())
                             .collect();
 
-                        if !missing.is_empty() && override_needed.len() >= 2 {
+                        if !override_specified.is_empty()
+                            && !missing.is_empty()
+                            && overridden.len() >= 2
+                        {
                             diagnostics.push(ast::Diagnostic::error(
                                 *loc,
                                 format!(
@@ -506,7 +594,11 @@ fn check_inheritance(contract_no: usize, ns: &mut ast::Namespace) {
 
                         // List of contract which should not have been specified
                         let extra: Vec<String> = override_specified
-                            .difference(&override_needed)
+                            .iter()
+                            .filter(|contract_no| {
+                                !overridden.contains_key(*contract_no)
+                                    && !entry.iter().any(|(base_no, _)| base_no == *contract_no)
+                            })
                             .map(|contract_no| ns.contracts[*contract_no].id.name.to_owned())
                             .collect();
 
@@ -670,7 +762,12 @@ fn check_inheritance(contract_no: usize, ns: &mut ast::Namespace) {
                             continue;
                         }
 
-                        if !override_list.is_empty() && !override_list.contains(&prev_contract_no) {
+                        // Only the functions which are overridden directly need to be listed, not
+                        // the ones which those override in turn
+                        if !override_list.is_empty()
+                            && !override_list.contains(&prev_contract_no)
+                            && overridden.contains_key(&prev_contract_no)
+                        {
                             diagnostics.push(ast::Diagnostic::error_with_note(
                                 *loc,
                                 format!(
@@ -683,13 +780,18 @@ fn check_inheritance(contract_no: usize, ns: &mut ast::Namespace) {
                             continue;
                         }
                     } else if cur.has_body {
-                        if let Some(entry) = override_needed.get_mut(&signature) {
-                            entry.push((base_contract_no, function_no));
-                        } else {
-                            override_needed.insert(
-                                signature.clone(),
-                                vec![(prev_contract_no, prev), (base_contract_no, function_no)],
-                            );
+                        let entry = override_needed
+                            .entry(signature.clone())
+                            .or_insert_with(|| vec![(base_contract_no, function_no)]);
+
+                        // The functions which are overridden by one of the others are done
+                        entry.retain(|(base_no, _)| {
+                            *base_no == base_contract_no || !is_base(*base_no, prev_contract_no, ns)
+                        });
+                        if !entry.iter().any(|(base_no, _)| {
+                            *base_no != base_contract_no && is_base(prev_contract_no, *base_no, ns)
+                        }) {
+                            entry.insert(entry.len() - 1, (prev_contract_no, prev));
                         }
                         continue;
                     }

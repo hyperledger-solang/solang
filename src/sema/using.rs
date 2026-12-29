@@ -543,6 +543,7 @@ pub(super) fn try_resolve_using_call(
                 ty,
                 function_no,
                 signature: None,
+                super_of: None,
             }),
             args: cast_args,
         }));

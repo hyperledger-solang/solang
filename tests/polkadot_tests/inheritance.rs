@@ -669,6 +669,52 @@ fn test_super() {
 }
 
 #[test]
+fn super_function_as_a_value() {
+    // D: super.f is C.f, which calls B.f and A.f
+    let mut runtime = build_solidity(
+        r##"
+        contract D is B, C {
+            uint32 calls;
+
+            function f() public override(B, C) returns (uint32) {
+                calls += 1;
+                return 0;
+            }
+
+            function run() public returns (uint32, uint32) {
+                function() internal returns (uint32) x = super.f;
+                return (x() * 10 + 4, calls);
+            }
+        }
+
+        abstract contract A {
+            function f() public virtual returns (uint32) {
+                return 1;
+            }
+        }
+
+        abstract contract B is A {
+            function f() public virtual override returns (uint32) {
+                function() internal returns (uint32) x = (super).f;
+                return x() * 10 + 2;
+            }
+        }
+
+        abstract contract C is A {
+            function f() public virtual override returns (uint32) {
+                function() internal returns (uint32) x = super.f;
+                return x() * 10 + 3;
+            }
+        }"##,
+    );
+
+    runtime.constructor(0, Vec::new());
+    runtime.function("run", Vec::new());
+
+    assert_eq!(runtime.output(), (1234u32, 0u32).encode());
+}
+
+#[test]
 fn var_or_function() {
     let mut runtime = build_solidity(
         r##"

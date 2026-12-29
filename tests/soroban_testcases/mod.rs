@@ -24,6 +24,7 @@ mod contract_name_length;
 mod contract_types;
 mod cross_contract_calls;
 mod custom_errors;
+mod diamond_inheritance;
 mod dynarray_elemops_bool;
 mod dynarray_elemops_bytes_string;
 mod dynarray_elemops_int;
