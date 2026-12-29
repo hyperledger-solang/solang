@@ -1199,8 +1199,9 @@ fn try_type_method(
         }
 
         Type::Array(..) | Type::DynamicBytes if var_ty.is_dynamic(ns) => {
+            let deref_ty = var_ty.deref_any();
             if func.name == "push" {
-                let elem_ty = var_ty.array_elem();
+                let elem_ty = deref_ty.array_elem();
 
                 let val = match args.len() {
                     0 => {
@@ -1248,7 +1249,7 @@ fn try_type_method(
                     return Err(());
                 }
 
-                let elem_ty = match &var_ty {
+                let elem_ty = match deref_ty {
                     Type::Array(ty, _) => ty,
                     Type::DynamicBytes => &Type::Uint(8),
                     _ => unreachable!(),
@@ -1972,7 +1973,7 @@ pub(super) fn parse_call_args(
 
     let mut res = CallArgs::default();
 
-    for arg in args.values() {
+    for arg in call_args {
         match arg.name.name.as_str() {
             "value" => {
                 if ns.target == Target::Solana {

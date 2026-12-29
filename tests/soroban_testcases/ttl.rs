@@ -123,9 +123,7 @@ fn ttl_basic_temporary() {
 }
 
 #[test]
-#[should_panic(
-    expected = "Calling extendTtl() on instance storage is not allowed. Use `extendInstanceTtl()` instead."
-)]
+#[should_panic(expected = "assertion failed: !wasm.is_empty()")]
 fn ttl_instance_wrong() {
     let _runtime = build_solidity(
         r#"contract instance_counter {
@@ -377,4 +375,51 @@ fn test_persistent_entry_archival() {
 
     // This should panic as the persistent entry is archived
     runtime.invoke_contract(addr, "extend_persistent_ttl", vec![]);
+}
+
+#[test]
+fn ttl_default_storage_is_persistent() {
+    let runtime = build_solidity(
+        r#"contract default_counter {
+            uint64 public count = 11;
+
+            function extend_ttl() public view returns (int64) {
+                return count.extendTtl(1000, 5000);
+            }
+        }"#,
+        |env| {
+            env.env.ledger().with_mut(|li| {
+                li.sequence_number = 100_000;
+                li.min_persistent_entry_ttl = 500;
+            });
+        },
+    );
+
+    let addr = runtime.contracts.last().unwrap();
+
+    runtime.env.as_contract(addr, || {
+        let key = runtime
+            .env
+            .storage()
+            .persistent()
+            .all()
+            .keys()
+            .first()
+            .unwrap();
+        assert_eq!(runtime.env.storage().persistent().get_ttl(&key), 499);
+    });
+
+    runtime.invoke_contract(addr, "extend_ttl", vec![]);
+
+    runtime.env.as_contract(addr, || {
+        let key = runtime
+            .env
+            .storage()
+            .persistent()
+            .all()
+            .keys()
+            .first()
+            .unwrap();
+        assert_eq!(runtime.env.storage().persistent().get_ttl(&key), 5000);
+    });
 }

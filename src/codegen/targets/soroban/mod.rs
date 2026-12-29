@@ -1114,14 +1114,10 @@ impl TargetCodegen for SorobanTarget {
                 .to_usize()
                 .expect("Unable to convert var_no to usize");
                 let var = ns.contracts[contract_no].variables.get(var_no).unwrap();
-                let storage_type_usize = match var
-                    .storage_type
-                    .clone()
-                    .expect("Unable to get storage type")
-                {
-                    pt::StorageType::Temporary(_) => 0,
-                    pt::StorageType::Persistent(_) => 1,
-                    pt::StorageType::Instance(_) => panic!(
+                let storage_type_usize = match &var.storage_type {
+                    Some(pt::StorageType::Temporary(_)) => 0,
+                    Some(pt::StorageType::Persistent(_)) | None => 1,
+                    Some(pt::StorageType::Instance(_)) => panic!(
                         "Calling extendTtl() on instance storage is not allowed. Use `extendInstanceTtl()` instead."
                     ),
                 };
@@ -1717,10 +1713,9 @@ pub(crate) fn soroban_address_compare(
     loc: &pt::Loc,
     left: Expression,
     right: Expression,
-    equal: bool,
     cfg: &mut ControlFlowGraph,
     vartab: &mut Vartable,
-) -> Expression {
+) -> (Expression, Expression) {
     let ordering = soroban_host_call(
         loc,
         "obj_cmp",
@@ -1737,19 +1732,7 @@ pub(crate) fn soroban_address_compare(
         value: BigInt::zero(),
     };
 
-    if equal {
-        Expression::Equal {
-            loc: *loc,
-            left: Box::new(ordering),
-            right: Box::new(zero),
-        }
-    } else {
-        Expression::NotEqual {
-            loc: *loc,
-            left: Box::new(ordering),
-            right: Box::new(zero),
-        }
-    }
+    (ordering, zero)
 }
 
 pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace) {
