@@ -635,7 +635,8 @@ fn test_super() {
     runtime.constructor(0, Vec::new());
     runtime.function("bar", Vec::new());
 
-    assert_eq!(runtime.output(), 112u64.encode());
+    // aa is the last one in the list of bases
+    assert_eq!(runtime.output(), 212u64.encode());
 
     // super should not consider interfaces
     let mut runtime = build_solidity(

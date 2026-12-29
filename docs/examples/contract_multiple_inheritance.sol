@@ -12,7 +12,7 @@ abstract contract b2 {
 
 contract a is b1, b2 {
     function baz() public returns (uint64) {
-        // this will return 100
+        // this will return 200
         return super.foo();
     }
 

@@ -1,5 +1,5 @@
 
-        contract a is b, c {
+        contract a is c, b {
             function test() public returns (enum_x) {
                 return enum_x.x2;
             }
