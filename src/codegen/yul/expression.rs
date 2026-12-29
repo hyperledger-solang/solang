@@ -3,12 +3,14 @@
 use crate::codegen;
 use crate::codegen::cfg::{ControlFlowGraph, Instr, InternalCallTy};
 use crate::codegen::interface::TargetCodegen;
+use crate::codegen::targets::soroban::encoding::soroban_storage_slot;
 use crate::codegen::vartable::Vartable;
 use crate::codegen::yul::builtin::process_builtin;
 use crate::codegen::{Builtin, Expression, Options};
 use crate::sema::ast::{ArrayLength, Namespace, Type};
 use crate::sema::yul::ast;
 use crate::sema::yul::ast::YulSuffix;
+use crate::Target;
 use num_bigint::{BigInt, Sign};
 use solang_parser::pt;
 use solang_parser::pt::{Loc, StorageLocation};
@@ -141,13 +143,22 @@ fn process_suffix_access(
     match suffix {
         YulSuffix::Slot => match expr {
             ast::YulExpression::StorageVariable(loc, _, contract_no, var_no) => {
-                return ns.contracts[*contract_no].get_storage_slot(
+                let mut slot = ns.contracts[*contract_no].get_storage_slot(
                     *loc,
                     *contract_no,
                     *var_no,
                     ns,
                     Some(Type::Uint(256)),
                 );
+
+                // `.slot` is the slot number, not the key of the ledger entry
+                if ns.target == Target::Soroban {
+                    if let Expression::NumberLiteral { value, .. } = &mut slot {
+                        *value = soroban_storage_slot(value);
+                    }
+                }
+
+                return slot;
             }
             ast::YulExpression::SolidityLocalVariable(
                 loc,

@@ -1107,12 +1107,13 @@ impl TargetCodegen for SorobanTarget {
                     .map(|v| expression(v, cfg, contract_no, func, ns, vartab, opt, self))
                     .collect();
 
-                let var_no = match arguments[0].clone() {
+                let key = match arguments[0].clone() {
                     Expression::NumberLiteral { value, .. } => value,
                     _ => panic!("First argument of extendTtl() must be a number literal"),
-                }
-                .to_usize()
-                .expect("Unable to convert var_no to usize");
+                };
+                let var_no = encoding::soroban_storage_slot(&key)
+                    .to_usize()
+                    .expect("Unable to convert var_no to usize");
                 let var = ns.contracts[contract_no].variables.get(var_no).unwrap();
                 let storage_type_usize = match var
                     .storage_type
@@ -1129,7 +1130,7 @@ impl TargetCodegen for SorobanTarget {
                 let slot = Expression::NumberLiteral {
                     loc: *loc,
                     ty: Type::Uint(64),
-                    value: BigInt::from(var_no),
+                    value: key,
                 };
                 let storage_type = Expression::NumberLiteral {
                     loc: *loc,
