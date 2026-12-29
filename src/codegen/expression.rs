@@ -12,6 +12,7 @@ use super::{
 use crate::codegen::array_boundary::handle_array_assign;
 use crate::codegen::constructor::call_constructor;
 use crate::codegen::interface::TargetCodegen;
+use crate::codegen::statements::process_side_effects_expressions;
 use crate::codegen::targets::polkadot::return_code as polkadot;
 use crate::codegen::targets::soroban::bytes::{
     soroban_bytes_length, soroban_bytes_subscript_read, soroban_strings_length,
@@ -20,9 +21,10 @@ use crate::codegen::targets::soroban::{
     soroban_address_compare, soroban_storage_array_length_ast, soroban_storage_assign,
     soroban_storage_incdec, soroban_storage_load,
 };
-use crate::codegen::unused_variable::should_remove_assignment;
+use crate::codegen::unused_variable::{should_remove_assignment, SideEffectsCheckParameters};
 use crate::codegen::{Builtin, Expression};
 use crate::sema::ast::ExternalCallAccounts;
+use crate::sema::Recurse;
 use crate::sema::{
     ast,
     ast::{
@@ -740,7 +742,20 @@ pub fn expression(
 
             if let Some(function) = func {
                 if should_remove_assignment(left, function, opt, ns) {
-                    return expression(right, cfg, contract_no, func, ns, vartab, opt, target);
+                    let value = expression(right, cfg, contract_no, func, ns, vartab, opt, target);
+
+                    let mut params = SideEffectsCheckParameters {
+                        cfg,
+                        contract_no,
+                        func,
+                        ns,
+                        vartab,
+                        opt,
+                        target,
+                    };
+                    left.recurse(&mut params, process_side_effects_expressions);
+
+                    return value;
                 }
             }
 

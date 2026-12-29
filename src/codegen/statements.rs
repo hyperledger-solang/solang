@@ -187,6 +187,8 @@ pub(crate) fn statement(
                             target,
                         };
                         right.recurse(&mut params, process_side_effects_expressions);
+                        // The index of an array element can have side effects too
+                        left.recurse(&mut params, process_side_effects_expressions);
 
                         return;
                     }
@@ -1060,6 +1062,16 @@ fn destructure(
                 let expr = try_load_and_cast(&left.loc(), &right, &left.ty(), ns, cfg, vartab);
 
                 if should_remove_assignment(left, func, opt, ns) {
+                    let mut params = SideEffectsCheckParameters {
+                        cfg,
+                        contract_no,
+                        func: Some(func),
+                        ns,
+                        vartab,
+                        opt,
+                        target,
+                    };
+                    left.recurse(&mut params, process_side_effects_expressions);
                     continue;
                 }
 
@@ -1300,6 +1312,10 @@ fn has_side_effects(exp: &ast::Expression) -> bool {
             | ast::Expression::ExternalFunctionCall { .. }
             | ast::Expression::ExternalFunctionCallRaw { .. }
             | ast::Expression::Constructor { .. }
+            | ast::Expression::PreIncrement { .. }
+            | ast::Expression::PreDecrement { .. }
+            | ast::Expression::PostIncrement { .. }
+            | ast::Expression::PostDecrement { .. }
             | ast::Expression::Assign { .. }
             | ast::Expression::Builtin {
                 kind: ast::Builtin::PayableSend
@@ -1321,7 +1337,9 @@ fn has_side_effects(exp: &ast::Expression) -> bool {
                     | ast::Builtin::WriteUint64LE
                     | ast::Builtin::WriteUint128LE
                     | ast::Builtin::WriteUint256LE
-                    | ast::Builtin::WriteAddress,
+                    | ast::Builtin::WriteAddress
+                    | ast::Builtin::ExtendTtl
+                    | ast::Builtin::ExtendInstanceTtl,
                 ..
             }
     )
