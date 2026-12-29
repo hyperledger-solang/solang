@@ -1727,6 +1727,7 @@ pub enum Builtin {
     ArrayPush,
     ArrayPop,
     ArrayLength,
+    ArraySlice,
     Assert,
     Print,
     Require,

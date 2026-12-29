@@ -334,6 +334,22 @@ that support storage references (see below).
 Depending on the array element, ``pop()`` can be costly. It has to first copy the element to
 memory, and then clear storage.
 
+Array Slices
+____________
+
+A slice is a part of a dynamic length array, ``bytes`` or ``string`` with the data location ``calldata``.
+``x[start:end]`` has the elements from index ``start`` up to, but not including, index ``end``. If ``start``
+is omitted, the slice starts at the first element, and if ``end`` is omitted, it ends after the last element.
+Execution will abort if ``end`` is greater than the length of the array, or if ``start`` is greater than
+``end``.
+
+.. include:: ../examples/array_slices.sol
+  :code: solidity
+
+.. note::
+
+    A slice is a copy of the elements.
+
 String
 ______
 
