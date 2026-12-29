@@ -1005,7 +1005,7 @@ fn destructure(
         return;
     }
 
-    let mut values = match expr {
+    let values = match expr {
         ast::Expression::List { list, .. } => {
             let mut values = Vec::new();
 
@@ -1033,9 +1033,20 @@ fn destructure(
         }
     };
 
-    for field in fields.iter() {
-        let right = values.remove(0);
+    // Solidity evaluates tuple RHS components left-to-right (done above) and
+    // performs LHS assignments right-to-left, so `(y, y) = (1, 2)` leaves
+    // `y == 1` and `(i, a[i]) = (1, 9)` indexes `a` with the previous `i`.
+    // Pure variable declarations bind fresh, distinct locals with no aliasing,
+    // so preserve declaration order for them.
+    let mut assignments: Vec<_> = fields.iter().zip(values).collect();
+    if fields
+        .iter()
+        .any(|field| matches!(field, DestructureField::Expression(_)))
+    {
+        assignments.reverse();
+    }
 
+    for (field, right) in assignments {
         match field {
             DestructureField::None => {
                 // nothing to do
