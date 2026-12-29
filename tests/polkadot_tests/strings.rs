@@ -509,6 +509,56 @@ fn bytes_storage_subscript() {
     assert_eq!(runtime.storage()[&[0; 32]], vec!(0xde, 0xfd, 0x35, 0x7e));
 }
 
+/// An element of a `bytes` in storage is converted like any other bytes1
+#[test]
+fn bytes_storage_subscript_conversion() {
+    let mut runtime = build_solidity(
+        r#"
+        contract foo {
+            bytes bar = hex"0183ff7f";
+
+            function explicit_conversion() public returns (bytes4) {
+                return bytes4(bar[1]);
+            }
+
+            function implicit_conversion() public returns (bytes4) {
+                bytes4 x = bar[1];
+
+                return x;
+            }
+
+            function destructure() public returns (bytes4) {
+                (bytes4 x, bytes1 y) = (bar[1], bar[0]);
+
+                assert(y == 0x01);
+
+                return x;
+            }
+
+            function negative() public returns (bool, bool) {
+                return (int8(uint8(bar[0])) < 0, int8(uint8(bar[1])) < 0);
+            }
+
+            function compare() public returns (bool) {
+                return bar[1] == bytes4(hex"83000000") && bytes32(bar[2]) == bytes32(hex"ff");
+            }
+        }"#,
+    );
+
+    runtime.constructor(0, Vec::new());
+
+    for function in ["explicit_conversion", "implicit_conversion", "destructure"] {
+        runtime.function(function, Vec::new());
+        assert_eq!(runtime.output(), [0x83u8, 0, 0, 0].encode(), "{function}");
+    }
+
+    runtime.function("negative", Vec::new());
+    assert_eq!(runtime.output(), (false, true).encode());
+
+    runtime.function("compare", Vec::new());
+    assert_eq!(runtime.output(), true.encode());
+}
+
 #[test]
 fn bytes_memory_subscript() {
     #[derive(Debug, PartialEq, Eq, Encode, Decode)]

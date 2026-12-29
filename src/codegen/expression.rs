@@ -64,6 +64,12 @@ pub fn expression(
             ns.contracts[contract_no].get_storage_slot(*loc, *var_contract_no, *var_no, ns, None)
         }
         ast::Expression::StorageLoad { loc, ty, expr } => {
+            // The subscript of a bytes in storage gives the byte, not its place in storage
+            if matches!(expr.as_ref(), ast::Expression::Subscript { array_ty, .. } if array_ty.is_storage_bytes())
+            {
+                return expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
+            }
+
             if ns.target == Target::Soroban {
                 return soroban_storage_load(
                     loc,
@@ -3970,7 +3976,7 @@ fn array_subscript(
         }
         return Expression::Subscript {
             loc: *loc,
-            ty: elem_ty.clone(),
+            ty: elem_ty.deref_any().clone(),
             array_ty: array_ty.clone(),
             expr: Box::new(expression(
                 array,
