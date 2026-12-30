@@ -67,6 +67,7 @@ mod nested_structs;
 mod print;
 mod range_checks;
 mod recursive_structs;
+mod return_conversion;
 mod selectors;
 mod sha256;
 mod small_ints;

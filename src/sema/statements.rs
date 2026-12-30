@@ -2014,7 +2014,7 @@ fn return_with_values(
                 ResolveTo::Unknown,
             )?;
             used_variable(ns, &expr, symtable);
-            expr
+            cast_single_return(expr, function_no, ns, diagnostics)?
         }
         pt::Expression::NamedFunctionCall(loc, ty, args) => {
             let expr = named_call_expr(
@@ -2029,7 +2029,7 @@ fn return_with_values(
                 ResolveTo::Unknown,
             )?;
             used_variable(ns, &expr, symtable);
-            expr
+            cast_single_return(expr, function_no, ns, diagnostics)?
         }
         pt::Expression::ConditionalOperator(loc, cond, left, right) => {
             let cond = expression(
@@ -2179,6 +2179,40 @@ fn return_with_values(
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(expr_returns)
+}
+
+/// `return f(...)` is resolved as a call, and codegen converts the values of real function
+/// calls to the return types. Other expressions that are written as calls, such as
+/// `T.unwrap(x)`, give a single value that codegen does not convert, so convert it here
+/// like any other returned value.
+fn cast_single_return(
+    expr: Expression,
+    function_no: usize,
+    ns: &Namespace,
+    diagnostics: &mut Diagnostics,
+) -> Result<Expression, ()> {
+    if matches!(
+        expr,
+        Expression::InternalFunctionCall { .. }
+            | Expression::ExternalFunctionCall { .. }
+            | Expression::ExternalFunctionCallRaw { .. }
+            | Expression::Builtin {
+                kind: Builtin::AbiDecode,
+                ..
+            }
+    ) {
+        return Ok(expr);
+    }
+
+    let returns = &ns.functions[function_no].returns;
+
+    if returns.len() != 1 || expr.tys().len() != 1 {
+        return Ok(expr);
+    }
+
+    let return_ty = returns[0].ty.clone();
+
+    expr.cast(&expr.loc(), &return_ty, true, ns, diagnostics)
 }
 
 /// The parser generates parameter lists for lists. Sometimes this needs to be a
