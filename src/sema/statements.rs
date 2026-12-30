@@ -91,7 +91,6 @@ pub fn resolve_function_body(
     if def.ty == pt::FunctionTy::Constructor {
         let contract_no = contract_no.unwrap();
         let mut resolve_bases: BTreeMap<usize, pt::Loc> = BTreeMap::new();
-        let mut all_ok = true;
         let mut diagnostics = Diagnostics::default();
 
         for attr in &def.attributes {
@@ -106,7 +105,6 @@ pub fn resolve_function_body(
                                     base.name, ns.contracts[contract_no].id,
                                 ),
                             ));
-                            all_ok = false;
                         } else if let Some(prev) = resolve_bases.get(&base_no) {
                             ns.diagnostics.push(Diagnostic::error_with_note(
                                 *loc,
@@ -114,7 +112,6 @@ pub fn resolve_function_body(
                                 *prev,
                                 format!("previous base contract '{}'", base.name),
                             ));
-                            all_ok = false;
                         } else if let Some(args) = &base.args {
                             let mut diagnostics = Diagnostics::default();
 
@@ -147,32 +144,9 @@ pub fn resolve_function_body(
                                     base.name
                                 ),
                             ));
-                            all_ok = false;
                         }
                     }
-                    Err(_) => {
-                        all_ok = false;
-                    }
-                }
-            }
-        }
-
-        if all_ok && ns.contracts[contract_no].instantiable {
-            for base in &ns.contracts[contract_no].bases {
-                // do we have constructor arguments
-                if base.constructor.is_some() || resolve_bases.contains_key(&base.contract_no) {
-                    continue;
-                }
-
-                // does the contract require arguments
-                if ns.contracts[base.contract_no].constructor_needs_arguments(ns) {
-                    ns.diagnostics.push(Diagnostic::error(
-                        def.loc_prototype,
-                        format!(
-                            "missing arguments to contract '{}' constructor",
-                            ns.contracts[base.contract_no].id
-                        ),
-                    ));
+                    Err(_) => continue,
                 }
             }
         }

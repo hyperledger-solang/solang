@@ -82,9 +82,6 @@ pub fn resolve(contracts: &[ContractDefinition], file_no: usize, ns: &mut ast::N
     // using may use functions declared in contracts
     resolve_using(contracts, file_no, ns);
 
-    // Resolve base contract constructor arguments on contract definition (not constructor definitions)
-    resolve_base_args(contracts, file_no, ns);
-
     // Now we have all the declarations, we can handle base contracts
     for contract in contracts {
         let contract_no = contract.contract_no;
@@ -97,6 +94,10 @@ pub fn resolve(contracts: &[ContractDefinition], file_no: usize, ns: &mut ast::N
         unique_constructor_names(contract_no, ns);
         check_mangled_function_names(contract_no, ns);
     }
+
+    // Resolve base contract constructor arguments on contract definition (not constructor definitions).
+    // These can call functions, including the functions of the base contracts
+    resolve_base_args(contracts, file_no, ns);
 
     // Now we can resolve the initializers
     variables::resolve_initializers(&delayed.initializers, file_no, ns);
@@ -1122,18 +1123,7 @@ pub fn collect_base_args<'a>(
 
         for (base_no, (loc, constructor_no, args)) in &constructor.bases {
             if let Some(prev_args) = base_args.get(base_no) {
-                diagnostics.push(ast::Diagnostic::error_with_note(
-                    *loc,
-                    format!(
-                        "duplicate argument for base contract '{}'",
-                        ns.contracts[*base_no].id
-                    ),
-                    *prev_args.loc,
-                    format!(
-                        "previous argument for base contract '{}'",
-                        ns.contracts[*base_no].id
-                    ),
-                ));
+                duplicate_base_args(*base_no, loc, prev_args, diagnostics, ns);
             } else {
                 base_args.insert(
                     *base_no,
@@ -1153,18 +1143,7 @@ pub fn collect_base_args<'a>(
     for base in &contract.bases {
         if let Some((constructor_no, args)) = &base.constructor {
             if let Some(prev_args) = base_args.get(&base.contract_no) {
-                diagnostics.push(ast::Diagnostic::error_with_note(
-                    base.loc,
-                    format!(
-                        "duplicate argument for base contract '{}'",
-                        ns.contracts[base.contract_no].id
-                    ),
-                    *prev_args.loc,
-                    format!(
-                        "previous argument for base contract '{}'",
-                        ns.contracts[base.contract_no].id
-                    ),
-                ));
+                duplicate_base_args(base.contract_no, &base.loc, prev_args, diagnostics, ns);
             } else {
                 base_args.insert(
                     base.contract_no,
@@ -1184,7 +1163,7 @@ pub fn collect_base_args<'a>(
                     ns,
                 );
             }
-        } else {
+        } else if !base_args.contains_key(&base.contract_no) {
             collect_base_args(
                 base.contract_no,
                 ns.contracts[base.contract_no].no_args_constructor(ns),
@@ -1194,6 +1173,33 @@ pub fn collect_base_args<'a>(
             );
         }
     }
+}
+
+/// There are already arguments for this base contract
+fn duplicate_base_args(
+    base_no: usize,
+    loc: &pt::Loc,
+    prev_args: &BaseOrModifier,
+    diagnostics: &mut Diagnostics,
+    ns: &ast::Namespace,
+) {
+    // A contract can be the base of several contracts, and then the same arguments are found again
+    if prev_args.loc == loc {
+        return;
+    }
+
+    diagnostics.push(ast::Diagnostic::error_with_note(
+        *loc,
+        format!(
+            "duplicate argument for base contract '{}'",
+            ns.contracts[base_no].id
+        ),
+        *prev_args.loc,
+        format!(
+            "previous argument for base contract '{}'",
+            ns.contracts[base_no].id
+        ),
+    ));
 }
 
 /// Check if we have arguments for all the base contracts
