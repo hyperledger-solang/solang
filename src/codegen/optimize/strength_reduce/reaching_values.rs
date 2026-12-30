@@ -7,80 +7,85 @@ use crate::codegen::cfg::{ControlFlowGraph, Instr};
 use crate::sema::ast::Namespace;
 use std::collections::{HashMap, HashSet};
 
-/// Step through a block, and calculate the reaching values for all the variables
+/// Step through a block and the blocks which follow it, and calculate the reaching values for all
+/// the variables
 pub(super) fn reaching_values(
     block_no: usize,
     cfg: &ControlFlowGraph,
-    vars: &mut Variables,
+    vars: Variables,
     block_vars: &mut HashMap<usize, Variables>,
     ns: &Namespace,
 ) {
-    // We should merge the incoming set of variables with the existing ones. If there
-    // are no changes, then we cease traversing the cfg. The rules are:
-    // - If there are more than MAX_VALUES entries in the result, make the set the unknown set
-    // - If either the existing set or the incoming set contains unknown, make set the unknown set
-    // - If there are no changes to the existing set, record this
-    // - This is a very hot code path. This needs to be _FAST_ else compilation time quickly explodes
-    if let Some(map) = block_vars.get_mut(&block_no) {
-        let mut changes = false;
+    // The blocks still to be visited, with the variables on the way there. The next block is taken
+    // from the end. This is not done with recursion: a path through a cfg with loops can be too
+    // long for the call stack.
+    let mut todo = vec![(block_no, vars)];
 
-        for (var_no, set) in vars.iter() {
-            changes |= update_map(*var_no, set, map);
-        }
+    while let Some((block_no, mut vars)) = todo.pop() {
+        // We should merge the incoming set of variables with the existing ones. If there
+        // are no changes, then we cease traversing the cfg. The rules are:
+        // - If there are more than MAX_VALUES entries in the result, make the set the unknown set
+        // - If either the existing set or the incoming set contains unknown, make set the unknown set
+        // - If there are no changes to the existing set, record this
+        // - This is a very hot code path. This needs to be _FAST_ else compilation time quickly explodes
+        if let Some(map) = block_vars.get_mut(&block_no) {
+            let mut changes = false;
 
-        if !changes {
-            // no need to do this again
-            return;
-        }
-    } else {
-        block_vars.insert(block_no, vars.clone());
-    }
-
-    for instr in &cfg.blocks[block_no].instr {
-        transfer(instr, vars, ns);
-
-        match instr {
-            Instr::Branch { block } => {
-                // must be last in the block
-                reaching_values(*block, cfg, vars, block_vars, ns);
+            for (var_no, set) in vars.iter() {
+                changes |= update_map(*var_no, set, map);
             }
-            Instr::BranchCond {
-                cond,
-                true_block,
-                false_block,
-            } => {
-                // must be last in the block
-                let v = expression_values(cond, vars, ns);
 
-                if v.len() == 1 {
-                    let v = v.iter().next().unwrap();
+            if !changes {
+                // no need to do this again
+                continue;
+            }
+        } else {
+            block_vars.insert(block_no, vars.clone());
+        }
 
-                    // if we know the value of the condition, follow that path
-                    if v.known_bits[0] {
-                        reaching_values(
-                            if v.value[0] {
+        for instr in &cfg.blocks[block_no].instr {
+            transfer(instr, &mut vars, ns);
+
+            match instr {
+                Instr::Branch { block } => {
+                    // must be last in the block
+                    todo.push((*block, std::mem::take(&mut vars)));
+                }
+                Instr::BranchCond {
+                    cond,
+                    true_block,
+                    false_block,
+                } => {
+                    // must be last in the block
+                    let v = expression_values(cond, &vars, ns);
+
+                    if v.len() == 1 {
+                        let v = v.iter().next().unwrap();
+
+                        // if we know the value of the condition, follow that path
+                        if v.known_bits[0] {
+                            let block = if v.value[0] {
                                 *true_block
                             } else {
                                 *false_block
-                            },
-                            cfg,
-                            vars,
-                            block_vars,
-                            ns,
-                        );
+                            };
 
-                        continue;
+                            todo.push((block, std::mem::take(&mut vars)));
+
+                            continue;
+                        }
                     }
+
+                    // we don't know the value of the condition. Follow both paths, the true one
+                    // first
+                    let vars_copy = vars.clone();
+
+                    todo.push((*false_block, std::mem::take(&mut vars)));
+
+                    todo.push((*true_block, vars_copy));
                 }
-
-                // we don't know the value of the condition. Follow both paths
-                let mut vars_copy = vars.clone();
-
-                reaching_values(*true_block, cfg, &mut vars_copy, block_vars, ns);
-
-                reaching_values(*false_block, cfg, vars, block_vars, ns);
+                _ => (),
             }
-            _ => (),
         }
     }
 }

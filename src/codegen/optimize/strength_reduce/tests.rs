@@ -861,7 +861,7 @@ fn expression_known_bits() {
 
     vars.insert(1, var2);
 
-    // should always be true
+    // { 0xUNKNOWN, u64::MAX } >= { 3, 0 }: unknown for 0xUNKNOWN >= 3, else true
     let expr = Expression::MoreEqual {
         loc,
         signed: false,
@@ -879,11 +879,9 @@ fn expression_known_bits() {
 
     let res = expression_values(&expr, &vars, &ns);
 
-    assert_eq!(res.len(), 1);
-    let v = res.iter().next().unwrap();
-
-    assert!(v.known_bits[0]);
-    assert!(v.value[0]);
+    assert_eq!(res.len(), 2);
+    assert!(res.iter().any(|v| !v.known_bits[0]));
+    assert!(res.iter().any(|v| v.known_bits[0] && v.value[0]));
 
     // true or false
     let expr = Expression::MoreEqual {
