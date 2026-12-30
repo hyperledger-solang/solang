@@ -113,17 +113,18 @@ pub fn function_dispatch(
             };
             wrapper_cfg.add(&mut vartab, placeholder);
 
-            // check if constructor exists. If it does, we need to call it
-            if let ASTFunction::SolidityFunction(_) = cfg.function_no {
-                // add a call to the constructor
-                let placeholder = Instr::Call {
-                    res: call_returns.clone(),
-                    call: InternalCallTy::Static { cfg_no },
-                    return_tys: vec![],
-                    args: decoded.clone(),
-                };
-                wrapper_cfg.add(&mut vartab, placeholder);
+            // Call the constructor. This also covers the implicit default
+            // constructor (which has no function number): its CFG is what
+            // calls the base constructors, so skipping it would silently
+            // drop them for a derived contract with no constructor of its
+            // own (issue #2153).
+            let placeholder = Instr::Call {
+                res: call_returns.clone(),
+                call: InternalCallTy::Static { cfg_no },
+                return_tys: vec![],
+                args: decoded.clone(),
             };
+            wrapper_cfg.add(&mut vartab, placeholder);
         }
 
         if wrapper_cfg.name != "__constructor" {
