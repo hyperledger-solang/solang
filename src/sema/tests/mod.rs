@@ -326,6 +326,39 @@ fn constant_overflow_checks() {
 }
 
 #[test]
+fn unchecked_constant_overflow() {
+    let file = r#"
+    contract test_contract {
+        function pow() public pure returns (uint32 y) {
+            unchecked { y = uint32(2) ** uint32(32); }
+        }
+
+        function add() public pure returns (uint8 y) {
+            unchecked { y = uint8(200) + uint8(100); }
+        }
+
+        function sub() public pure returns (uint8 y) {
+            unchecked { y = uint8(1) - uint8(2); }
+        }
+
+        function mul() public pure returns (uint8 y) {
+            unchecked { y = uint8(200) * uint8(2); }
+        }
+
+        function checked() public pure returns (uint8 y) {
+            y = uint8(200) + uint8(100);
+        }
+    }
+    "#;
+    let ns = parse(file);
+    let errors = ns.diagnostics.errors();
+
+    // only the checked addition is an error
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].message, "value 300 does not fit into type uint8.");
+}
+
+#[test]
 fn test_types() {
     let file = r#"
     contract test_contract {
