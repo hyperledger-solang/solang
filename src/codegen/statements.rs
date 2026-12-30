@@ -880,8 +880,6 @@ fn returns(
                 },
             );
 
-            vartab.new_dirty_tracker();
-
             cfg.set_basic_block(left_block);
             returns(left, cfg, contract_no, func, ns, vartab, opt, target);
 
