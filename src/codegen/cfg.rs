@@ -10,6 +10,7 @@ use super::{
 };
 use crate::codegen::interface::TargetCodegen;
 use crate::codegen::subexpression_elimination::common_sub_expression_elimination;
+use crate::codegen::targets::soroban::encoding::soroban_storage_key;
 use crate::codegen::{undefined_variable, Expression, LLVMName};
 use crate::sema::ast::{
     CallTy, Contract, ExternalCallAccounts, FunctionAttributes, Namespace, Parameter, RetrieveType,
@@ -2137,10 +2138,18 @@ impl Contract {
             .iter()
             .find(|l| l.contract_no == var_contract_no && l.var_no == var_no)
         {
+            // On Soroban the slot is the key of a ledger entry, and the host only accepts valid
+            // `Val`s as keys, so the slot number has to be encoded as a `U32Val`.
+            let value = if ns.target == Target::Soroban {
+                soroban_storage_key(&layout.slot)
+            } else {
+                layout.slot.clone()
+            };
+
             Expression::NumberLiteral {
                 loc,
                 ty: ty.unwrap_or_else(|| ns.storage_type()),
-                value: layout.slot.clone(),
+                value,
             }
         } else {
             panic!("get_storage_slot called on non-storage variable");

@@ -46,6 +46,16 @@ pub(super) mod tags {
     pub const ADDR_OBJ: u64 = 77;
 }
 
+/// Encode a storage slot number as the `U32Val` which is the key of its ledger entry.
+pub(crate) fn soroban_storage_key(slot: &BigInt) -> BigInt {
+    (slot << 32) + tags::U32
+}
+
+/// The storage slot number of a key made by [`soroban_storage_key`].
+pub(crate) fn soroban_storage_slot(key: &BigInt) -> BigInt {
+    key >> 32
+}
+
 pub fn soroban_encode(
     loc: &Loc,
     args: Vec<Expression>,
