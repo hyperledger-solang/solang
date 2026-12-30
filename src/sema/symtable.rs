@@ -59,6 +59,13 @@ impl Variable {
                         | Expression::StructLiteral { .. }
                 );
             }
+
+            // A storage reference without a recorded initializer (e.g. one
+            // declared in a destructure statement) still references another
+            // variable's storage.
+            if matches!(self.storage_location, Some(pt::StorageLocation::Storage(_))) {
+                return true;
+            }
         }
 
         false
