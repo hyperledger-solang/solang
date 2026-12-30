@@ -9,7 +9,7 @@ use crate::sema::diagnostics::Diagnostics;
 use crate::sema::expression::constructor::{
     deprecated_constructor_arguments, new, solana_constructor_check,
 };
-use crate::sema::expression::literals::{named_struct_literal, struct_literal};
+use crate::sema::expression::literals::{is_number_literal, named_struct_literal, struct_literal};
 use crate::sema::expression::resolve_expression::expression;
 use crate::sema::expression::{ExprContext, ResolveTo};
 use crate::sema::format::string_format;
@@ -2382,6 +2382,12 @@ pub fn call_expr(
                     diagnostics,
                     ResolveTo::Unknown,
                 )?;
+
+                if !is_number_literal(&args[0]) {
+                    if let Some(expr) = expr.convert_constant(loc, &to) {
+                        return Ok(expr);
+                    }
+                }
 
                 expr.cast(loc, &to, false, ns, diagnostics)
             };

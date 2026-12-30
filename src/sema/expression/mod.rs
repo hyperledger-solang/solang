@@ -23,7 +23,7 @@ use crate::sema::eval::eval_const_number;
 use crate::sema::{symtable::LoopScopes, using::user_defined_operator_binding};
 use num_bigint::{BigInt, Sign};
 use num_rational::BigRational;
-use num_traits::{FromPrimitive, ToPrimitive, Zero};
+use num_traits::{FromPrimitive, One, ToPrimitive, Zero};
 use solang_parser::pt::{self, CodeLocation};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -250,6 +250,22 @@ impl Expression {
                     })
                 };
             }
+            // A constant of type bytesN is padded or cut on the right, like any other bytesN value
+            (
+                Expression::NumberLiteral { value, .. },
+                &Type::Bytes(from_len),
+                &Type::Bytes(to_len),
+            ) if from_len < to_len || !implicit => {
+                return Ok(Expression::NumberLiteral {
+                    loc: *loc,
+                    ty: Type::Bytes(to_len),
+                    value: if from_len < to_len {
+                        value << ((to_len - from_len) as usize * 8)
+                    } else {
+                        value >> ((from_len - to_len) as usize * 8)
+                    },
+                });
+            }
             (Expression::NumberLiteral { value, .. }, p, &Type::Bytes(to_len))
                 if p.is_primitive() =>
             {
@@ -377,6 +393,43 @@ impl Expression {
         };
 
         self.cast_types(loc, &from, to, implicit, ns, diagnostics)
+    }
+
+    /// Explicit conversion of a constant to an integer type, e.g. `uint8(uint16(300))`. The constant
+    /// already has a type, so the conversion truncates it or changes its sign, like it does for any
+    /// other value. A plain number literal does not have a type yet, and has to fit; use `cast()`
+    /// for those.
+    pub(crate) fn convert_constant(&self, loc: &pt::Loc, to: &Type) -> Option<Expression> {
+        let Expression::NumberLiteral { ty, value, .. } = self else {
+            return None;
+        };
+
+        let (bits, signed) = match to {
+            Type::Uint(bits) => (*bits, false),
+            Type::Int(bits) => (*bits, true),
+            _ => return None,
+        };
+
+        match ty {
+            Type::Uint(_) | Type::Int(_) | Type::Address(_) => (),
+            // Other lengths can not be converted
+            Type::Bytes(length) if *length as u16 * 8 == bits => (),
+            _ => return None,
+        }
+
+        let modulus = BigInt::one() << bits;
+        // `&` works on the two's complement of a negative value
+        let mut value = value & (&modulus - 1u32);
+
+        if signed && value.bit(bits as u64 - 1) {
+            value -= modulus;
+        }
+
+        Some(Expression::NumberLiteral {
+            loc: *loc,
+            ty: to.clone(),
+            value,
+        })
     }
 
     fn cast_types(

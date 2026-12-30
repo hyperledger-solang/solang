@@ -263,5 +263,17 @@ A similar example for truncation:
   bytes4 start2 = bytes4(bytes8(start));
   // first cast, then truncate as bytes: start2 = hex"dead"
 
+Constants are converted in the same way if they have a type. A number literal does not have a type, so
+its value must fit into the new type.
+
+.. code-block:: solidity
+
+  uint8 low = uint8(uint16(300));
+  // truncated: low = 44
+  bytes8 padded = bytes4(0x12345678);
+  // extended as bytes: padded = hex"1234567800000000"
+
+The conversion ``uint8(300)`` is an error.
+
 Since ``byte`` is an array of one byte, a conversion from ``byte`` to ``uint8`` requires a cast. This is
 because ``byte`` is an alias for ``bytes1``.
