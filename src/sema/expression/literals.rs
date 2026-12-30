@@ -317,6 +317,20 @@ pub(super) fn address_literal(
     }
 }
 
+/// Is this a number literal, which can be negated or in parentheses? Number literals do not have a
+/// type until they are converted.
+pub(super) fn is_number_literal(expr: &pt::Expression) -> bool {
+    match expr {
+        pt::Expression::NumberLiteral(..)
+        | pt::Expression::RationalNumberLiteral(..)
+        | pt::Expression::HexNumberLiteral(..) => true,
+        pt::Expression::Parenthesis(_, expr) | pt::Expression::Negate(_, expr) => {
+            is_number_literal(expr)
+        }
+        _ => false,
+    }
+}
+
 /// Resolve the given number literal, multiplied by value of unit
 pub(crate) fn number_literal(
     loc: &pt::Loc,
