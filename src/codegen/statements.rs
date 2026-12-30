@@ -214,6 +214,10 @@ pub(crate) fn statement(
                     // just a stray type(int), no code to generate
                     return;
                 }
+                ast::Expression::InternalFunction { .. } => {
+                    // just the name of a function without a call, no code to generate
+                    return;
+                }
                 _ => (),
             }
 
