@@ -165,16 +165,55 @@ fn apply_transfers(
     }
 }
 
+/// Where different paths meet, a variable which is assigned on one of them has a phi node. This node
+/// has the type of the variable, a vector, so none of the values which arrive there can be a slice.
+/// Find all variables with a phi node, and the variables which are assigned to those.
+fn phi_variables(cfg: &ControlFlowGraph) -> HashSet<usize> {
+    let mut variables: HashSet<usize> = cfg
+        .blocks
+        .iter()
+        .flat_map(|block| block.phis.iter().flatten().copied())
+        .collect();
+
+    loop {
+        let len = variables.len();
+
+        for instr in cfg.blocks.iter().flat_map(|block| &block.instr) {
+            if let Instr::Set { res, expr, .. } = instr {
+                if variables.contains(res) {
+                    let mut expr = expr;
+
+                    while let Expression::Cast { expr: from, .. }
+                    | Expression::BytesCast { expr: from, .. } = expr
+                    {
+                        expr = from;
+                    }
+
+                    if let Expression::Variable { var_no, .. } = expr {
+                        variables.insert(*var_no);
+                    }
+                }
+            }
+        }
+
+        if variables.len() == len {
+            return variables;
+        }
+    }
+}
+
 fn update_vectors_to_slice(
     writable: &HashSet<Def>,
     cfg: &mut ControlFlowGraph,
     ns: &mut Namespace,
 ) {
     let mut defs_to_be_updated: HashSet<Def> = HashSet::new();
+    let phi_variables = phi_variables(cfg);
 
     for block_no in 0..cfg.blocks.len() {
         for instr_no in 0..cfg.blocks[block_no].instr.len() {
             if let Instr::Set {
+                res,
                 expr: Expression::AllocDynamicBytes { .. },
                 ..
             } = &cfg.blocks[block_no].instr[instr_no]
@@ -184,28 +223,8 @@ fn update_vectors_to_slice(
                     instr_no,
                     assignment_no: 0,
                 };
-                if !writable.contains(&cur) {
+                if !writable.contains(&cur) && !phi_variables.contains(res) {
                     defs_to_be_updated.insert(cur);
-                }
-            }
-        }
-    }
-
-    for block_no in 0..cfg.blocks.len() {
-        if let Some(phis) = &cfg.blocks[block_no].phis {
-            for phi in phis {
-                // if any of the defs is not going to be updated ...
-
-                // note that unreachable blocks do not have reaching defs calculated
-                if cfg.blocks[block_no].defs.contains_key(phi)
-                    && cfg.blocks[block_no].defs[phi]
-                        .iter()
-                        .any(|(def, _)| !defs_to_be_updated.contains(def))
-                {
-                    // don't update any of them
-                    for (def, _) in &cfg.blocks[block_no].defs[phi] {
-                        defs_to_be_updated.remove(def);
-                    }
                 }
             }
         }
