@@ -1355,8 +1355,8 @@ impl Expression {
             (Type::Bytes(_), Type::DynamicBytes) | (Type::DynamicBytes, Type::Bytes(_)) => {
                 Expression::BytesCast {
                     loc: self.loc(),
-                    ty: from.clone(),
-                    from: to.clone(),
+                    ty: to.clone(),
+                    from: from.clone(),
                     expr: Box::new(self.clone()),
                 }
             }

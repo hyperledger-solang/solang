@@ -1875,7 +1875,8 @@ fn destructure_values(
                     symtable,
                     diagnostics,
                     if let Some(ty) = left_tys[i].as_ref() {
-                        ResolveTo::Type(ty)
+                        // The type of a literal is the type of the value, not a reference to it
+                        ResolveTo::Type(ty.deref_any())
                     } else {
                         ResolveTo::Unknown
                     },

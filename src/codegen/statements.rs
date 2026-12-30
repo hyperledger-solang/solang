@@ -1005,14 +1005,62 @@ fn destructure(
         return;
     }
 
-    let mut values = match expr {
+    let values = match expr {
         ast::Expression::List { list, .. } => {
             let mut values = Vec::new();
 
-            for expr in list {
+            for (field, expr) in fields.iter().zip(list) {
                 let loc = expr.loc();
-                let expr = expression(expr, cfg, contract_no, Some(func), ns, vartab, opt, target);
-                let ty = expr.ty();
+                // Codegen of an element of storage bytes yields the byte itself, although the
+                // type of the element is a reference. It must not be loaded again.
+                let storage_byte = matches!(expr, ast::Expression::Subscript { array_ty, .. }
+                    if array_ty.is_storage_bytes());
+                // Read every value before the first store, so that
+                // `(a[0], a[1]) = (a[1], a[0])` swaps the elements.
+                let load = match (field, expr.ty()) {
+                    _ if storage_byte => None,
+                    // A local variable may be declared as a storage reference; anything else
+                    // on the left takes the value.
+                    (DestructureField::Expression(left), Type::StorageRef(_, ty))
+                        if !matches!(left, ast::Expression::Variable { .. }) =>
+                    {
+                        Some(ast::Expression::StorageLoad {
+                            loc,
+                            ty: *ty,
+                            expr: Box::new(expr.clone()),
+                        })
+                    }
+                    (_, Type::Ref(ty)) if !ty.is_fixed_reference_type(ns) => {
+                        Some(ast::Expression::Load {
+                            loc,
+                            ty: *ty,
+                            expr: Box::new(expr.clone()),
+                        })
+                    }
+                    _ => None,
+                };
+                let expr = expression(
+                    load.as_ref().unwrap_or(expr),
+                    cfg,
+                    contract_no,
+                    Some(func),
+                    ns,
+                    vartab,
+                    opt,
+                    target,
+                );
+                // A string literal has type bytesN, even if it is empty or longer than 32 bytes
+                let expr = match destructure_field_ty(field) {
+                    Some(ty) if matches!(expr, Expression::BytesLiteral { .. }) => {
+                        expr.cast(&ty, ns)
+                    }
+                    _ => expr,
+                };
+                let ty = if storage_byte {
+                    expr.ty().deref_any().clone()
+                } else {
+                    expr.ty()
+                };
 
                 let res = vartab.temp_anonymous(&ty);
 
@@ -1033,9 +1081,25 @@ fn destructure(
         }
     };
 
-    for field in fields.iter() {
-        let right = values.remove(0);
+    // As in solc, the places to store to are evaluated before the first store, and the values are
+    // stored from right to left: `(i, a[i]) = (1, 2)` uses the old value of `i`, and after
+    // `(a[0], a[0]) = (1, 2)` the element is 1.
+    let assigned: Vec<usize> = fields
+        .iter()
+        .filter_map(|field| match field {
+            DestructureField::Expression(ast::Expression::Variable { var_no, .. }) => Some(*var_no),
+            _ => None,
+        })
+        .collect();
+    let several = fields
+        .iter()
+        .filter(|field| matches!(field, DestructureField::Expression(_)))
+        .count()
+        > 1;
 
+    let mut stores = Vec::new();
+
+    for (field, right) in fields.iter().zip(values) {
         match field {
             DestructureField::None => {
                 // nothing to do
@@ -1057,25 +1121,142 @@ fn destructure(
                 );
             }
             DestructureField::Expression(left) => {
-                let expr = try_load_and_cast(&left.loc(), &right, &left.ty(), ns, cfg, vartab);
+                let value_ty = destructure_field_ty(field).unwrap();
+                let expr = try_load_and_cast(&left.loc(), &right, &value_ty, ns, cfg, vartab);
 
                 if should_remove_assignment(left, func, opt, ns) {
                     continue;
                 }
 
-                assign_single(
-                    left,
-                    expr,
-                    cfg,
-                    contract_no,
-                    Some(func),
-                    ns,
-                    vartab,
-                    opt,
-                    target,
-                );
+                let left = if several {
+                    evaluate_destination(
+                        left,
+                        &assigned,
+                        cfg,
+                        contract_no,
+                        func,
+                        ns,
+                        vartab,
+                        opt,
+                        target,
+                    )
+                } else {
+                    left.clone()
+                };
+
+                stores.push((left, expr));
             }
         }
+    }
+
+    for (left, expr) in stores.into_iter().rev() {
+        assign_single(
+            &left,
+            expr,
+            cfg,
+            contract_no,
+            Some(func),
+            ns,
+            vartab,
+            opt,
+            target,
+        );
+    }
+}
+
+/// Evaluate the indices in a field on the left-hand side of a destructure statement, and the
+/// reference it goes through, so that a store to another field does not change them.
+fn evaluate_destination(
+    left: &ast::Expression,
+    assigned: &[usize],
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: &Function,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> ast::Expression {
+    let mut evaluate = |expr: &ast::Expression| match expr {
+        ast::Expression::NumberLiteral { .. }
+        | ast::Expression::BytesLiteral { .. }
+        | ast::Expression::BoolLiteral { .. }
+        | ast::Expression::StorageVariable { .. } => expr.clone(),
+        ast::Expression::Variable { var_no, .. } if !assigned.contains(var_no) => expr.clone(),
+        _ => {
+            let loc = expr.loc();
+            let value = expression(expr, cfg, contract_no, Some(func), ns, vartab, opt, target);
+            let ty = value.ty();
+            let var_no = vartab.temp_anonymous(&ty);
+
+            cfg.add(
+                vartab,
+                Instr::Set {
+                    loc,
+                    res: var_no,
+                    expr: value,
+                },
+            );
+
+            ast::Expression::Variable { loc, ty, var_no }
+        }
+    };
+
+    // The members and subscripts from the outside in, up to the reference they start from
+    let mut path = Vec::new();
+    let mut base = left;
+
+    while let ast::Expression::Subscript { array: inner, .. }
+    | ast::Expression::StructMember { expr: inner, .. } = base
+    {
+        path.push(base);
+        base = inner;
+    }
+
+    if path.is_empty() {
+        return left.clone();
+    }
+
+    let mut result = evaluate(base);
+
+    for expr in path.into_iter().rev() {
+        result = match expr {
+            ast::Expression::Subscript {
+                loc,
+                ty,
+                array_ty,
+                index,
+                ..
+            } => ast::Expression::Subscript {
+                loc: *loc,
+                ty: ty.clone(),
+                array_ty: array_ty.clone(),
+                array: Box::new(result),
+                index: Box::new(evaluate(index)),
+            },
+            ast::Expression::StructMember { loc, ty, field, .. } => ast::Expression::StructMember {
+                loc: *loc,
+                ty: ty.clone(),
+                expr: Box::new(result),
+                field: *field,
+            },
+            _ => unreachable!(),
+        };
+    }
+
+    result
+}
+
+/// The type of the value which a field of a destructure statement takes.
+fn destructure_field_ty(field: &DestructureField) -> Option<Type> {
+    match field {
+        DestructureField::None => None,
+        DestructureField::VariableDecl(_, param) => Some(param.ty.clone()),
+        // A local variable may be declared as a storage reference
+        DestructureField::Expression(left @ ast::Expression::Variable { .. }) => Some(left.ty()),
+        // The type of a state variable, array element or struct field is a reference to where it
+        // is stored. The value has the type it refers to.
+        DestructureField::Expression(left) => Some(left.ty().deref_into()),
     }
 }
 
