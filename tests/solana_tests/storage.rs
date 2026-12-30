@@ -290,6 +290,57 @@ fn bytes() {
     }
 }
 
+/// A store must not be removed if a byte is read or changed after it
+#[test]
+fn bytes_needed_stores() {
+    let mut vm = build_solidity(
+        r#"
+        contract c {
+            bytes foo = "hello";
+
+            function change() public returns (bytes) {
+                foo[0] = 0x41;
+                foo[1] = 0x42;
+                return foo;
+            }
+
+            function assign_first() public returns (bytes) {
+                foo = "world";
+                foo[1] = 0x43;
+                return foo;
+            }
+
+            function read() public returns (bytes) {
+                foo[1] = 0x44;
+                bytes1 first = foo[1];
+                foo = "world";
+                bytes1 second = foo[1];
+                foo = "other";
+                return bytes.concat(first, second);
+            }
+        }"#,
+    );
+
+    let data_account = vm.initialize_data_account();
+    vm.function("new")
+        .accounts(vec![("dataAccount", data_account)])
+        .call();
+
+    for (function, expected) in [
+        ("change", "ABllo"),
+        ("assign_first", "wCrld"),
+        ("read", "Do"),
+    ] {
+        let returns = vm
+            .function(function)
+            .accounts(vec![("dataAccount", data_account)])
+            .call()
+            .unwrap();
+
+        assert_eq!(returns, BorshToken::Bytes(expected.as_bytes().to_vec()));
+    }
+}
+
 #[test]
 #[should_panic]
 fn bytes_set_subscript_range() {

@@ -493,6 +493,19 @@ pub fn dead_storage(cfg: &mut ControlFlowGraph, _ns: &mut Namespace) {
 
             let vars = &block_vars[&block_no][instr_no];
 
+            // This instruction reads these slots, so the stores which reach it are needed
+            for slot in slots_read(&cfg.blocks[block_no].instr[instr_no]) {
+                for (def, expr) in &vars.stores {
+                    let def_vars = get_vars_at(def, &block_vars);
+
+                    if expression_compare(&slot, vars, expr, &def_vars, cfg, &block_vars)
+                        != ExpressionCmp::NotEqual
+                    {
+                        redundant_stores.insert(*def, false);
+                    }
+                }
+            }
+
             match &cfg.blocks[block_no].instr[instr_no] {
                 Instr::LoadStorage {
                     res, ty, storage, ..
@@ -607,6 +620,35 @@ pub fn dead_storage(cfg: &mut ControlFlowGraph, _ns: &mut Namespace) {
             }
         }
     }
+}
+
+/// The storage slots which are read by an instruction, other than `LoadStorage`
+fn slots_read(instr: &Instr) -> Vec<Expression> {
+    fn add_slots(expr: &Expression, slots: &mut Vec<Expression>) -> bool {
+        match expr {
+            // a byte of a `bytes` in storage
+            Expression::Subscript { array_ty, expr, .. } if array_ty.is_storage_bytes() => {
+                slots.push(expr.as_ref().clone());
+            }
+            Expression::StorageArrayLength { array, .. } => {
+                slots.push(array.as_ref().clone());
+            }
+            _ => (),
+        }
+
+        true
+    }
+
+    let mut slots = Vec::new();
+
+    // This changes one byte, and keeps the others
+    if let Instr::SetStorageBytes { storage, .. } = instr {
+        slots.push(storage.clone());
+    }
+
+    instr.recurse_expressions(&mut slots, add_slots);
+
+    slots
 }
 
 struct StorageDef<'a> {
