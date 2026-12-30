@@ -4,6 +4,7 @@ use crate::sema::ast::{
     ArrayLength, Builtin, Expression, Namespace, RetrieveType, StructType, Symbol, Type,
 };
 use crate::sema::builtin;
+use crate::sema::contracts::is_base;
 use crate::sema::diagnostics::Diagnostics;
 use crate::sema::expression::constructor::circular_reference;
 use crate::sema::expression::function_call::function_type;
@@ -80,9 +81,9 @@ pub(super) fn member_access(
         return Ok(expr);
     }
 
-    // is it a constant (unless basecontract is a local variable)
+    // is it a constant or a variable of a base contract (unless basecontract is a local variable)
     if let Some(expr) =
-        contract_constant(loc, e, id, ns, symtable, context, diagnostics, resolve_to)?
+        contract_variable(loc, e, id, ns, symtable, context, diagnostics, resolve_to)?
     {
         return Ok(expr);
     }
@@ -521,7 +522,9 @@ fn soroban_selector_error(loc: &pt::Loc) -> Diagnostic {
     )
 }
 
-fn contract_constant(
+/// Resolve `Contract.variable`. This is possible for constants, and for the variables of the contract
+/// itself and its bases.
+fn contract_variable(
     loc: &pt::Loc,
     e: &pt::Expression,
     id: &pt::Identifier,
@@ -541,13 +544,18 @@ fn contract_constant(
     }
 
     if let Some(contract_no) = ns.resolve_contract(context.file_no, namespace) {
-        if let Some((var_no, var)) = ns.contracts[contract_no]
+        if let Some(var_no) = ns.contracts[contract_no]
             .variables
-            .iter_mut()
-            .enumerate()
-            .find(|(_, variable)| variable.name == id.name)
+            .iter()
+            .position(|variable| variable.name == id.name)
         {
-            if !var.constant {
+            if !ns.contracts[contract_no].variables[var_no].constant {
+                // the variables of a contract can be used with its name in the contract itself, and
+                // in contracts which are derived from it
+                let in_scope = context
+                    .contract_no
+                    .is_some_and(|derived| is_base(contract_no, derived, ns));
+
                 let resolve_function = if let ResolveTo::Type(ty) = resolve_to {
                     matches!(
                         ty,
@@ -557,7 +565,9 @@ fn contract_constant(
                     false
                 };
 
-                if resolve_function {
+                if in_scope {
+                    return state_variable(loc, contract_no, var_no, context, ns, diagnostics);
+                } else if resolve_function {
                     // requested function, fall through
                     return Ok(None);
                 } else {
@@ -573,6 +583,8 @@ fn contract_constant(
                 }
             }
 
+            let var = &mut ns.contracts[contract_no].variables[var_no];
+
             var.read = true;
 
             return Ok(Some(Expression::ConstantVariable {
@@ -585,6 +597,49 @@ fn contract_constant(
     }
 
     Ok(None)
+}
+
+/// A variable of this contract or one of its bases, given with the name of the contract in front
+fn state_variable(
+    loc: &pt::Loc,
+    contract_no: usize,
+    var_no: usize,
+    context: &ExprContext,
+    ns: &Namespace,
+    diagnostics: &mut Diagnostics,
+) -> Result<Option<Expression>, ()> {
+    let var = &ns.contracts[contract_no].variables[var_no];
+
+    if matches!(var.visibility, pt::Visibility::Private(_)) {
+        diagnostics.push(Diagnostic::error_with_note(
+            *loc,
+            format!(
+                "variable '{}' of contract '{}' is private",
+                var.name, ns.contracts[contract_no].id
+            ),
+            var.loc,
+            format!("declaration of '{}'", var.name),
+        ));
+        return Err(());
+    }
+
+    if context.constant {
+        diagnostics.push(Diagnostic::error(
+            *loc,
+            format!(
+                "cannot read contract variable '{}' in constant expression",
+                var.name
+            ),
+        ));
+        return Err(());
+    }
+
+    Ok(Some(Expression::StorageVariable {
+        loc: *loc,
+        ty: Type::StorageRef(var.immutable, Box::new(var.ty.clone())),
+        contract_no,
+        var_no,
+    }))
 }
 
 /// Try to resolve expression as an enum value. An enum can be prefixed
