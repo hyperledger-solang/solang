@@ -278,7 +278,12 @@ pub fn soroban_decode_arg(
         }
 
         Type::Uint(64) => decode_u64(wrapper_cfg, vartab, arg),
-        Type::Address(_) | Type::Contract(_) => arg.clone(),
+        // The value stays a host handle, but it has to keep its type. A plain Uint(64) would be
+        // compared and encoded as a number.
+        Type::Address(_) | Type::Contract(_) => match arg.ty() {
+            Type::Uint(64) | Type::SorobanHandle(_) => save_in_temp(arg, ty, wrapper_cfg, vartab),
+            _ => arg,
+        },
         Type::String => decode_string(arg, wrapper_cfg, vartab),
         Type::DynamicBytes => decode_bytes(arg, wrapper_cfg, vartab),
         Type::Bytes(n) => {
