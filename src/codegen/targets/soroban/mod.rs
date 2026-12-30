@@ -1791,11 +1791,43 @@ pub(super) fn validate_events(ns: &mut Namespace) {
                     ));
                 }
             }
+
+            // A function value has no Soroban host value, so it cannot be emitted. This is
+            // separate from the open question of which types may be topics: it can be
+            // neither a topic nor data.
+            if event_field_has_function_type(&field.ty, ns, &mut Vec::new()) {
+                diagnostics.push(Diagnostic::error(
+                    field.loc,
+                    format!(
+                        "event field of type '{}' cannot be emitted on Soroban, because a function value has no Soroban host value",
+                        field.ty.to_string(ns)
+                    ),
+                ));
+            }
         }
     }
 
     for diagnostic in diagnostics {
         ns.diagnostics.push(diagnostic);
+    }
+}
+
+/// Does the type contain a function type, directly or inside an array or struct?
+fn event_field_has_function_type(ty: &Type, ns: &Namespace, seen: &mut Vec<usize>) -> bool {
+    match ty {
+        Type::InternalFunction { .. } | Type::ExternalFunction { .. } => true,
+        Type::Array(elem, _) => event_field_has_function_type(elem, ns, seen),
+        Type::Struct(StructType::UserDefined(n)) => {
+            if seen.contains(n) {
+                return false;
+            }
+            seen.push(*n);
+            ns.structs[*n]
+                .fields
+                .iter()
+                .any(|f| event_field_has_function_type(&f.ty, ns, seen))
+        }
+        _ => false,
     }
 }
 

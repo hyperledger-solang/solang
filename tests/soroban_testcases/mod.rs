@@ -29,6 +29,7 @@ mod dynarray_elemops_int;
 mod dynarray_elemops_struct;
 mod ed25519_verify;
 mod encode_call;
+mod event_function_types;
 mod event_spec;
 mod events;
 mod example_account;
