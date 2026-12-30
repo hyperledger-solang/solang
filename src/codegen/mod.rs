@@ -35,6 +35,7 @@ use crate::sema::ast::{
 };
 use crate::{sema::ast, Target};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use crate::codegen::cfg::ASTFunction;
 use crate::codegen::yul::generate_yul_function_cfg;
@@ -413,7 +414,26 @@ fn contract(contract_no: usize, ns: &mut Namespace, opt: &Options, target: &dyn 
             all_cfg.push(dispatch_cfg);
         }
 
+        unique_names(&mut all_cfg);
+
         ns.contracts[contract_no].cfg = all_cfg;
+    }
+}
+
+/// The names become symbols in the binary, so two functions cannot have the same name. This would
+/// happen if two files have a contract or a library with the same name, or for `f(uint32)` and
+/// `f__uint32()`.
+fn unique_names(all_cfg: &mut [ControlFlowGraph]) {
+    let mut names: HashMap<String, usize> = HashMap::new();
+
+    for cfg in all_cfg.iter_mut().filter(|cfg| !cfg.is_placeholder()) {
+        let count = names.entry(cfg.name.clone()).or_default();
+
+        if *count > 0 {
+            cfg.name = format!("{}.{}", cfg.name, count);
+        }
+
+        *count += 1;
     }
 }
 

@@ -666,3 +666,38 @@ fn overloading() {
         }
     );
 }
+
+/// `value(uint32)` and `value__uint32()` had the same name in the binary
+#[test]
+fn name_with_type() {
+    let mut vm = build_solidity(
+        r#"contract Test {
+            function value(uint32 x) internal pure returns (uint32) {
+                return x + 1;
+            }
+
+            function value__uint32() internal pure returns (uint32) {
+                return 7;
+            }
+
+            function total() public pure returns (uint32) {
+                return value(1) * 100 + value__uint32();
+            }
+        }"#,
+    );
+
+    let data_account = vm.initialize_data_account();
+    vm.function("new")
+        .accounts(vec![("dataAccount", data_account)])
+        .call();
+
+    let returns = vm.function("total").call().unwrap();
+
+    assert_eq!(
+        returns,
+        BorshToken::Uint {
+            width: 32,
+            value: BigInt::from(207)
+        }
+    );
+}
