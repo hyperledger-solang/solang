@@ -179,6 +179,19 @@ impl<'a> CommonSubExpressionTracker<'a> {
     ) -> Option<Expression> {
         let expr_id = self.inserted_subexpressions.get(expr_type)?;
         let common_expression = &mut self.common_subexpressions[*expr_id];
+        // The variable only has a value on the paths that go through the block that sets it. A
+        // temporary is set on the parent block, but an existing variable stays where it is.
+        let block = match common_expression.on_parent_block {
+            Some(parent) if common_expression.var_loc.is_none() => parent,
+            _ => common_expression.block,
+        };
+        if !self
+            .anticipated_expressions
+            .dominates(block, self.cur_block)
+        {
+            return None;
+        }
+
         // If there is a variable available, but it has not ben instantiated yet:
         // e.g.
         // x = a+b;

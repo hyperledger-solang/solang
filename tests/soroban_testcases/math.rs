@@ -390,6 +390,57 @@ fn i32_ops() {
 }
 
 #[test]
+fn same_expression_in_branch_and_after() {
+    let runtime = build_solidity(
+        r#"contract math {
+        function net(uint64 amount, uint64 fee, bool vip) public returns (uint64) {
+            if (vip) { return amount - fee; }
+            uint64 rest = amount - fee;
+            return rest;
+        }
+        function both(uint64 a, uint64 b, bool c) public returns (uint64) {
+            uint64 x;
+            if (c) { x = a * b; } else { x = a * b; }
+            uint64 y = a * b;
+            return x + y;
+        }
+        function in_two_ifs(uint64 a, uint64 b, bool c) public returns (uint64) {
+            uint64 r = 1;
+            if (c) { r += a / b; }
+            if (a > 50) { r += a / b; }
+            return r;
+        }
+        function after_loop(uint64 a, uint64 b, bool c) public returns (uint64) {
+            uint64 r = 0;
+            for (uint64 i = 0; c && i < 2; i++) { r += a / b; }
+            uint64 q = a / b;
+            return r + q;
+        }
+    }"#,
+        |_| {},
+    );
+
+    let addr = runtime.contracts.last().unwrap();
+    let a: Val = 100_u64.into_val(&runtime.env);
+    let b: Val = 10_u64.into_val(&runtime.env);
+
+    for (name, flag, expected) in [
+        ("net", true, 90_u64),
+        ("net", false, 90),
+        ("both", true, 2000),
+        ("both", false, 2000),
+        ("in_two_ifs", true, 21),
+        ("in_two_ifs", false, 11),
+        ("after_loop", true, 30),
+        ("after_loop", false, 10),
+    ] {
+        let flag_val: Val = flag.into_val(&runtime.env);
+        let res = runtime.invoke_contract(addr, name, vec![a, b, flag_val]);
+        assert_eq!(u64::from_val(&runtime.env, &res), expected, "{name} {flag}");
+    }
+}
+
+#[test]
 fn i64_roundtrip() {
     let runtime = build_solidity(
         r#"
