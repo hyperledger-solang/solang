@@ -92,6 +92,31 @@ impl ExprContext {
     }
 }
 
+/// Can an array be copied to an array of another type in contract storage? The array in storage can
+/// be dynamic or longer, if the elements can be converted implicitly.
+fn array_converts_to_storage(from: &Type, to: &Type, ns: &Namespace) -> bool {
+    if from == to {
+        return true;
+    }
+
+    match (from, to) {
+        (Type::Array(_, from_dims), Type::Array(_, to_dims)) => {
+            let length = match (from_dims.last(), to_dims.last()) {
+                (Some(_), Some(ArrayLength::Dynamic)) => true,
+                (Some(ArrayLength::Fixed(from)), Some(ArrayLength::Fixed(to))) => from <= to,
+                _ => false,
+            };
+
+            length && array_converts_to_storage(&from.array_elem(), &to.array_elem(), ns)
+        }
+        (Type::Uint(from), Type::Uint(to)) | (Type::Int(from), Type::Int(to)) => from <= to,
+        (Type::Bytes(from), Type::Bytes(to)) => from <= to,
+        (Type::Address(_), Type::Address(false)) => true,
+        (Type::Contract(from), Type::Contract(to)) => is_base(*to, *from, ns),
+        _ => false,
+    }
+}
+
 impl Expression {
     /// Is this expression 0
     pub(super) fn const_zero(&self, ns: &Namespace) -> bool {
@@ -112,6 +137,30 @@ impl Expression {
             Expression::List { list, .. } => list.iter().map(|e| e.ty()).collect(),
             Expression::ExternalFunctionCallRaw { .. } => vec![Type::Bool, Type::DynamicBytes],
             _ => vec![self.ty()],
+        }
+    }
+
+    /// Cast a value which is assigned to a variable in contract storage. An array is copied to
+    /// storage, so its type does not have to be the same: see `array_converts_to_storage()`.
+    pub(crate) fn cast_to_storage(
+        &self,
+        loc: &pt::Loc,
+        to: &Type,
+        ns: &Namespace,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Expression, ()> {
+        let from = self.ty();
+        let from = from.deref_any();
+
+        if from != to && matches!(to, Type::Array(..)) && array_converts_to_storage(from, to, ns) {
+            Ok(Expression::Cast {
+                loc: *loc,
+                to: to.clone(),
+                // Array in memory
+                expr: self.cast(loc, from, true, ns, diagnostics)?.into(),
+            })
+        } else {
+            self.cast(loc, to, true, ns, diagnostics)
         }
     }
 

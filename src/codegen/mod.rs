@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod array_conversion;
 pub mod cfg;
 mod constructor;
 pub(crate) use targets::abi as encoding;
