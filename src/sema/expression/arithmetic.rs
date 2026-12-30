@@ -335,7 +335,7 @@ pub(super) fn multiply(
     }
 
     // If we don't know what type the result is going to be, make any possible result fit.
-    if resolve_to == ResolveTo::Unknown {
+    if matches!(resolve_to, ResolveTo::Unknown | ResolveTo::Integer) {
         let bits = std::cmp::min(256, ty.bits(ns) * 2);
 
         if ty.is_signed_int(ns) {
@@ -497,20 +497,39 @@ pub(super) fn power(
         };
     }
 
-    let exp = expression(e, context, ns, symtable, diagnostics, resolve_to)?;
+    let exp_resolve = if matches!(resolve_to, ResolveTo::Type(ty) if ty.is_signed_int(ns)) {
+        ResolveTo::Unknown
+    } else {
+        resolve_to
+    };
+    let exp = expression(e, context, ns, symtable, diagnostics, exp_resolve)?;
 
     check_var_usage_expression(ns, &base, &exp, symtable);
 
     let base_type = base.ty();
     let exp_type = exp.ty();
+    let base_deref = base_type.deref_any();
+    let exp_deref = exp_type.deref_any();
 
-    // solc-0.5.13 does not allow either base or exp to be signed
-    if base_type.is_signed_int(ns) || exp_type.is_signed_int(ns) {
+    if exp_deref.is_signed_int(ns) {
         diagnostics.push(Diagnostic::error(
             *loc,
             "exponation (**) is not allowed with signed types".to_string(),
         ));
         return Err(());
+    }
+
+    if base_deref.is_signed_int(ns) {
+        type_bits_and_sign(&base_type, &b.loc(), false, ns, diagnostics)?;
+        type_bits_and_sign(&exp_type, &e.loc(), false, ns, diagnostics)?;
+
+        return Ok(Expression::Power {
+            loc: *loc,
+            ty: base_deref.clone(),
+            unchecked: context.unchecked,
+            base: Box::new(base.cast(&b.loc(), base_deref, true, ns, diagnostics)?),
+            exp: Box::new(exp.cast(&e.loc(), exp_deref, true, ns, diagnostics)?),
+        });
     }
 
     let ty = coerce_number(

@@ -466,6 +466,7 @@ pub(super) fn power<'a, T: TargetRuntime<'a> + ?Sized>(
     bin: &Binary<'a>,
     overflowing: bool,
     bits: u32,
+    exp_bits: u32,
     signed: bool,
     o: PointerValue<'a>,
     loc: Loc,
@@ -486,13 +487,24 @@ pub(super) fn power<'a, T: TargetRuntime<'a> + ?Sized>(
             return result;
         }
     */
-    let name = format!(
-        "__{}power{}{}",
-        if signed { 's' } else { 'u' },
-        bits,
-        if overflowing { "overflowing" } else { "" }
-    );
+    let name = if exp_bits == bits {
+        format!(
+            "__{}power{}{}",
+            if signed { 's' } else { 'u' },
+            bits,
+            if overflowing { "overflowing" } else { "" }
+        )
+    } else {
+        format!(
+            "__{}power{}_{}{}",
+            if signed { 's' } else { 'u' },
+            bits,
+            exp_bits,
+            if overflowing { "overflowing" } else { "" }
+        )
+    };
     let ty = bin.context.custom_width_int_type(bits);
+    let exp_ty = bin.context.custom_width_int_type(exp_bits);
 
     if let Some(f) = bin.module.get_function(&name) {
         return f;
@@ -505,7 +517,7 @@ pub(super) fn power<'a, T: TargetRuntime<'a> + ?Sized>(
         &name,
         bin.context
             .i64_type()
-            .fn_type(&[ty.into(), ty.into(), o.get_type().into()], false),
+            .fn_type(&[ty.into(), exp_ty.into(), o.get_type().into()], false),
         None,
     );
 
@@ -524,7 +536,7 @@ pub(super) fn power<'a, T: TargetRuntime<'a> + ?Sized>(
     let base = bin.builder.build_phi(ty, "base").unwrap();
     base.add_incoming(&[(&function.get_nth_param(0).unwrap(), entry)]);
 
-    let exp = bin.builder.build_phi(ty, "exp").unwrap();
+    let exp = bin.builder.build_phi(exp_ty, "exp").unwrap();
     exp.add_incoming(&[(&function.get_nth_param(1).unwrap(), entry)]);
 
     let result = bin.builder.build_phi(ty, "result").unwrap();
@@ -571,14 +583,14 @@ pub(super) fn power<'a, T: TargetRuntime<'a> + ?Sized>(
         .builder
         .build_right_shift(
             exp.as_basic_value().into_int_value(),
-            ty.const_int(1, false),
+            exp_ty.const_int(1, false),
             false,
             "exp",
         )
         .unwrap();
     let zero = bin
         .builder
-        .build_int_compare(IntPredicate::EQ, exp2, ty.const_zero(), "zero")
+        .build_int_compare(IntPredicate::EQ, exp2, exp_ty.const_zero(), "zero")
         .unwrap();
 
     bin.builder
