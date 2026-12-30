@@ -1742,25 +1742,23 @@ fn function_cfg(
                             target,
                         );
 
-                        if let Some(id) = &func.symtable.arguments[i] {
-                            let ty = expr.ty();
-                            let loc = expr.loc();
+                        let ty = expr.ty();
+                        let loc = expr.loc();
+                        let id = func.symtable.arguments[i]
+                            .unwrap_or_else(|| vartab.temp_anonymous(&ty));
 
-                            cfg.add(
-                                &mut vartab,
-                                Instr::Set {
-                                    loc: func.params[i].loc,
-                                    res: *id,
-                                    expr,
-                                },
-                            );
-                            Expression::Variable {
-                                loc,
-                                ty,
-                                var_no: *id,
-                            }
-                        } else {
-                            Expression::Poison
+                        cfg.add(
+                            &mut vartab,
+                            Instr::Set {
+                                loc: func.params[i].loc,
+                                res: id,
+                                expr,
+                            },
+                        );
+                        Expression::Variable {
+                            loc,
+                            ty,
+                            var_no: id,
                         }
                     })
                     .collect();
