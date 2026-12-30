@@ -29,6 +29,7 @@ use crate::sema::{
         ArrayLength, CallTy, FormatArg, Function, Namespace, RetrieveType, StringLocation,
         StructType, Type,
     },
+    contracts::is_base,
     diagnostics::Diagnostics,
     eval::{eval_const_number, eval_const_rational, eval_constants_in_expression},
     expression::integers::bigint_to_expression,
@@ -3389,6 +3390,105 @@ pub fn assign_single(
     }
 }
 
+/// Call a function which is part of this contract. Returns the return values of the function.
+fn call_function(
+    function_no: usize,
+    args: Vec<Expression>,
+    contract_no: usize,
+    cfg: &mut ControlFlowGraph,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+) -> Vec<Expression> {
+    let ftype = &ns.functions[function_no];
+
+    let call = if ns.functions[function_no].loc_prototype == pt::Loc::Builtin {
+        InternalCallTy::Builtin {
+            ast_func_no: function_no,
+        }
+    } else {
+        let cfg_no = ns.contracts[contract_no].all_functions[&function_no];
+
+        InternalCallTy::Static { cfg_no }
+    };
+
+    if !ftype.returns.is_empty() {
+        let mut res = Vec::new();
+        let mut returns = Vec::new();
+        let mut return_tys = Vec::new();
+
+        for ret in &*ftype.returns {
+            let id = pt::Identifier {
+                loc: ret.loc,
+                name: ret.name_as_str().to_owned(),
+            };
+
+            let temp_pos = vartab.temp(&id, &ret.ty);
+            return_tys.push(ret.ty.clone());
+            res.push(temp_pos);
+            returns.push(Expression::Variable {
+                loc: id.loc,
+                ty: ret.ty.clone(),
+                var_no: temp_pos,
+            });
+        }
+
+        cfg.add(
+            vartab,
+            Instr::Call {
+                res,
+                call,
+                args,
+                return_tys,
+            },
+        );
+
+        returns
+    } else {
+        cfg.add(
+            vartab,
+            Instr::Call {
+                res: Vec::new(),
+                return_tys: Vec::new(),
+                call,
+                args,
+            },
+        );
+
+        vec![Expression::Poison]
+    }
+}
+
+/// Is this expression `this` or `address(this)`, possibly converted to another contract type?
+fn is_this(expr: &ast::Expression) -> bool {
+    match expr {
+        ast::Expression::Cast { expr, .. } => is_this(expr),
+        ast::Expression::Builtin { kind, .. } => *kind == ast::Builtin::GetAddress,
+        _ => false,
+    }
+}
+
+/// If a contract calls the external function `function_no` on itself, this is the function which
+/// is called. The function can be overridden, or be declared in an interface which the contract
+/// does not inherit from. Returns `None` if the contract has no such function.
+fn own_function(function_no: usize, contract_no: usize, ns: &Namespace) -> Option<usize> {
+    let contract = &ns.contracts[contract_no];
+    let signature = &ns.functions[function_no].signature;
+
+    if let Some(overrides) = contract.virtual_functions.get(signature) {
+        return overrides.last().copied();
+    }
+
+    contract.all_functions.keys().copied().find(|no| {
+        let func = &ns.functions[*no];
+
+        func.is_public()
+            && func.signature == *signature
+            && func
+                .contract_no
+                .is_some_and(|base_no| is_base(base_no, contract_no, ns))
+    })
+}
+
 /// Convert a function call expression to CFG in expression context
 pub fn emit_function_call(
     expr: &ast::Expression,
@@ -3422,63 +3522,7 @@ pub fn emit_function_call(
                     *function_no
                 };
 
-                let ftype = &ns.functions[function_no];
-
-                let call = if ns.functions[function_no].loc_prototype == pt::Loc::Builtin {
-                    InternalCallTy::Builtin {
-                        ast_func_no: function_no,
-                    }
-                } else {
-                    let cfg_no = ns.contracts[caller_contract_no].all_functions[&function_no];
-
-                    InternalCallTy::Static { cfg_no }
-                };
-
-                if !ftype.returns.is_empty() {
-                    let mut res = Vec::new();
-                    let mut returns = Vec::new();
-                    let mut return_tys = Vec::new();
-
-                    for ret in &*ftype.returns {
-                        let id = pt::Identifier {
-                            loc: ret.loc,
-                            name: ret.name_as_str().to_owned(),
-                        };
-
-                        let temp_pos = vartab.temp(&id, &ret.ty);
-                        return_tys.push(ret.ty.clone());
-                        res.push(temp_pos);
-                        returns.push(Expression::Variable {
-                            loc: id.loc,
-                            ty: ret.ty.clone(),
-                            var_no: temp_pos,
-                        });
-                    }
-
-                    cfg.add(
-                        vartab,
-                        Instr::Call {
-                            res,
-                            call,
-                            args,
-                            return_tys,
-                        },
-                    );
-
-                    returns
-                } else {
-                    cfg.add(
-                        vartab,
-                        Instr::Call {
-                            res: Vec::new(),
-                            return_tys: Vec::new(),
-                            call,
-                            args,
-                        },
-                    );
-
-                    vec![Expression::Poison]
-                }
+                call_function(function_no, args, caller_contract_no, cfg, ns, vartab)
             } else if let Type::InternalFunction { returns, .. } = function.ty().deref_any() {
                 let cfg_expr = expression(
                     function,
@@ -3655,6 +3699,66 @@ pub fn emit_function_call(
                 ..
             } = function.as_ref()
             {
+                // The Soroban host does not allow a contract to call itself, so an external call to
+                // `this` always fails. Call the function directly. The arguments of an external
+                // call are copies, so the function must not get references to our memory.
+                if ns.target == Target::Soroban && is_this(address) && call_args.value.is_none() {
+                    if let Some(function_no) = own_function(*function_no, caller_contract_no, ns) {
+                        if let Some(gas) = &call_args.gas {
+                            // Not used on Soroban, but it can have side effects
+                            expression(gas, cfg, caller_contract_no, func, ns, vartab, opt, target);
+                        }
+
+                        let args = args
+                            .iter()
+                            .zip(ns.functions[function_no].params.iter())
+                            .map(|(a, param)| {
+                                let arg = expression(
+                                    a,
+                                    cfg,
+                                    caller_contract_no,
+                                    func,
+                                    ns,
+                                    vartab,
+                                    opt,
+                                    target,
+                                );
+
+                                // A string or bytes literal is a new value already
+                                if param.ty.is_reference_type(ns)
+                                    && !matches!(arg, Expression::AllocDynamicBytes { .. })
+                                {
+                                    let (buffer, _) =
+                                        target.abi_encode(loc, vec![arg], ns, vartab, cfg, false);
+
+                                    target
+                                        .abi_decode(
+                                            loc,
+                                            &buffer,
+                                            std::slice::from_ref(&param.ty),
+                                            ns,
+                                            vartab,
+                                            cfg,
+                                            None,
+                                        )
+                                        .remove(0)
+                                } else {
+                                    arg
+                                }
+                            })
+                            .collect();
+
+                        return call_function(
+                            function_no,
+                            args,
+                            caller_contract_no,
+                            cfg,
+                            ns,
+                            vartab,
+                        );
+                    }
+                }
+
                 let dest_func = &ns.functions[*function_no];
                 let contract_function_no = dest_func
                     .contract_no

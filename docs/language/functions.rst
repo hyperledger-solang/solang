@@ -41,6 +41,9 @@ arguments are ABI encoded for the call, as it is treated like an external call. 
 call an external function from inside the same contract it is defined. This method, however, should be avoided
 for public functions, as it will be more costly to call them than simply using ``func()``.
 
+On Soroban, a contract is not allowed to call itself. There, ``this.func()`` is compiled to an internal call
+with a copy of each argument.
+
 If a function is defined outside a contract, it cannot have a visibility specifier (e.g. ``public``).
 
 
@@ -98,7 +101,8 @@ the first contract (the caller) must decode return values.
 
 A method call done on a contract type will always be an external call.
 Note that ``this`` returns the current contract, so ``this.foo()`` will do an
-external call, which is much more expensive than ``foo()``.
+external call, which is much more expensive than ``foo()``. On Soroban it is an
+internal call with copied arguments.
 
 .. _solana_external_call:
 

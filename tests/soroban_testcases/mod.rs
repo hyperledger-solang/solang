@@ -68,6 +68,7 @@ mod print;
 mod range_checks;
 mod recursive_structs;
 mod selectors;
+mod self_call;
 mod sha256;
 mod small_ints;
 mod storage;
