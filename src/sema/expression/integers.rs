@@ -217,7 +217,19 @@ pub fn bigint_to_expression(
     // Return smallest type; hex literals with odd length are not allowed.
     let int_size = hex_str_len
         .map(|v| if v % 2 == 0 { v as u64 * 4 } else { bits })
-        .unwrap_or_else(|| if bits < 7 { 8 } else { (bits + 7) & !7 }) as u16;
+        .unwrap_or_else(|| {
+            if n.sign() == Sign::Minus {
+                if bits < 8 {
+                    8
+                } else {
+                    (bits + 8) & !7
+                }
+            } else if bits < 7 {
+                8
+            } else {
+                (bits + 7) & !7
+            }
+        }) as u16;
 
     if n.sign() == Sign::Minus {
         if bits > 255 {
