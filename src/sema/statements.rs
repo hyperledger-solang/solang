@@ -19,7 +19,9 @@ use crate::sema::function_annotation::function_body_annotations;
 use crate::sema::function_annotation::{unexpected_parameter_annotation, UnresolvedAnnotation};
 use crate::sema::namespace::ResolveTypeContext;
 use crate::sema::symtable::{VariableInitializer, VariableUsage};
-use crate::sema::unused_variable::{assigned_variable, check_function_call, used_variable};
+use crate::sema::unused_variable::{
+    assigned_reference, assigned_variable, check_function_call, used_variable,
+};
 use crate::sema::yul::resolve_inline_assembly;
 use crate::sema::Recurse;
 use crate::Target;
@@ -1706,6 +1708,9 @@ fn destructure(
                 }
 
                 assigned_variable(ns, &e, symtable);
+                if e.ty().is_reference_type(ns) {
+                    assigned_reference(&e, symtable);
+                }
                 left_tys.push(Some(e.ty()));
                 fields.push(DestructureField::Expression(e));
             }
@@ -1731,6 +1736,9 @@ fn destructure(
                     &mut context,
                 ) {
                     ns.check_shadowing(context.file_no, context.contract_no, name);
+
+                    // The value comes from the right hand side, so it can be a reference
+                    symtable.vars[&pos].assigned_reference = true;
 
                     left_tys.push(Some(ty.clone()));
 

@@ -4,7 +4,7 @@ use crate::sema::ast::{
     Builtin, CallArgs, Diagnostic, EventDecl, Expression, ExternalCallAccounts, Namespace,
     RetrieveType,
 };
-use crate::sema::symtable::{Symtable, VariableUsage};
+use crate::sema::symtable::{may_be_reference, Symtable, VariableUsage};
 use crate::sema::{ast, symtable};
 use solang_parser::pt::{ContractTy, Loc};
 
@@ -45,6 +45,26 @@ pub fn assigned_variable(ns: &mut Namespace, exp: &Expression, symtable: &mut Sy
         | Expression::BytesCast { expr, .. } => {
             assigned_variable(ns, expr, symtable);
         }
+
+        _ => {}
+    }
+}
+
+/// Mark the local variable in the left hand side of an assignment as a reference. From here on, a
+/// write to a member or element of it can change another variable, so such a write is needed even
+/// if this variable is never read.
+pub fn assigned_reference(exp: &Expression, symtable: &mut Symtable) {
+    match exp {
+        Expression::Variable { var_no, .. } => {
+            let var = symtable.vars.get_mut(var_no).unwrap();
+            var.assigned_reference = true;
+        }
+
+        Expression::StructMember { expr, .. }
+        | Expression::Subscript { array: expr, .. }
+        | Expression::StorageLoad { expr, .. }
+        | Expression::Load { expr, .. }
+        | Expression::Cast { expr, .. } => assigned_reference(expr, symtable),
 
         _ => {}
     }
@@ -243,6 +263,9 @@ pub fn check_function_call(ns: &mut Namespace, exp: &Expression, symtable: &mut 
                 assigned_variable(ns, &args[0], symtable);
                 if args.len() > 1 {
                     used_variable(ns, &args[1], symtable);
+                    if may_be_reference(&args[1], ns) {
+                        assigned_reference(&args[0], symtable);
+                    }
                 }
             }
 
@@ -361,7 +384,8 @@ pub fn emit_warning_local_variable(
         }
 
         VariableUsage::DestructureVariable => {
-            if !variable.read {
+            // As above, no warning if the variable is only used to write to what it references
+            if !(variable.read || variable.assigned && variable.is_reference(ns)) {
                 return Some(Diagnostic::warning(
                     variable.id.loc,
                     format!(

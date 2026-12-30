@@ -1232,3 +1232,51 @@ fn balance() {
     let ns = parse(file);
     assert_eq!(ns.diagnostics.count_warnings(), 0);
 }
+
+#[test]
+fn write_through_reference() {
+    let file = r#"
+        contract Test {
+            struct Item { uint64 count; uint64[] list; }
+            Item stored;
+
+            function same(Item memory item) internal pure returns (Item memory, uint64) {
+                return (item, 1);
+            }
+
+            function references(Item memory a, uint64[] memory list) public returns (uint64) {
+                Item memory b;
+                b = a;
+                b.count = 1;
+                Item memory c = Item(1, list);
+                c.list[0] = 2;
+                (Item memory d, uint64 n) = same(a);
+                d.count = 3;
+                uint64[][] memory rows;
+                rows.push(list);
+                rows[0][0] = 7;
+                Item storage e;
+                e = stored;
+                e.count = 4;
+                return n + stored.count;
+            }
+
+            function copies() public pure {
+                Item memory f = Item(1, new uint64[](2));
+                f.count = 5;
+                uint64[] memory g = new uint64[](2);
+                g = new uint64[](3);
+                g[0] = 6;
+            }
+        }
+    "#;
+
+    let ns = parse(file);
+    assert_eq!(ns.diagnostics.count_warnings(), 2);
+    assert!(ns
+        .diagnostics
+        .warning_contains("local variable 'f' has been assigned, but never read"));
+    assert!(ns
+        .diagnostics
+        .warning_contains("local variable 'g' has been assigned, but never read"));
+}
