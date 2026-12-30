@@ -27,7 +27,9 @@ Operators can also come in the assignment form.
  	balance += 10;
 
 The exponation (or power) can be used to multiply a number N times by itself, i.e.
-x :superscript:`y`. This can only be done for unsigned types.
+x :superscript:`y`. The exponent must be an unsigned type. The result has the type of the base,
+whatever the type of the exponent is. If the base is a number literal and the exponent is not, the
+base has the type the result is assigned to, or else ``uint256`` (``int256`` if it is negative).
 
 .. code-block:: solidity
 
