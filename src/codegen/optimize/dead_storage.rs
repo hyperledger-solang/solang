@@ -149,19 +149,24 @@ fn reaching_definitions(cfg: &mut ControlFlowGraph) -> (Vec<Vec<Vec<Transfer>>>,
                 let block_vars = block_vars
                     .get_mut(&edge)
                     .expect("block vars must contain edge");
-                // merge incoming vars
-                for (var_no, defs) in &vars.vars {
-                    if let Some(entry) = block_vars[0].vars.get_mut(var_no) {
-                        for (incoming_def, storage) in defs {
-                            if !entry.contains_key(incoming_def) {
-                                entry.insert(*incoming_def, storage.clone());
-                                changed = true;
-                            }
+                // Merge incoming vars. If a variable has no definitions on one of the paths, it was
+                // killed there: for example, it was loaded from a storage slot and the slot has been
+                // written since. It cannot be used after the paths join, so it is killed here too.
+                block_vars[0].vars.retain(|var_no, entry| {
+                    let Some(defs) = vars.vars.get(var_no) else {
+                        changed = true;
+                        return false;
+                    };
+
+                    for (incoming_def, storage) in defs {
+                        if !entry.contains_key(incoming_def) {
+                            entry.insert(*incoming_def, storage.clone());
+                            changed = true;
                         }
-                    } else {
-                        changed |= block_vars[0].vars.insert(*var_no, defs.clone()).is_none();
                     }
-                }
+
+                    true
+                });
 
                 // merge storage stores
                 for store in &vars.stores {
