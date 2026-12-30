@@ -93,3 +93,5 @@ mod ttl;
 mod udvt;
 mod unchecked_sdiv_min_neg1;
 mod unsupported_parameters;
+mod unused_conditional;
+mod unused_side_effects;
