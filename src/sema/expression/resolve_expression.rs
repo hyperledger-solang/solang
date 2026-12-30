@@ -178,15 +178,60 @@ pub fn expression(
         }
 
         pt::Expression::ConditionalOperator(loc, c, l, r) => {
-            let left = expression(l, context, ns, symtable, diagnostics, resolve_to)?;
-            let right = expression(r, context, ns, symtable, diagnostics, resolve_to)?;
+            let br = if is_int_literal(l)
+                && is_int_literal(r)
+                && !matches!(resolve_to, ResolveTo::Type(ty) if !ty.is_integer(ns))
+            {
+                ResolveTo::Unknown
+            } else {
+                resolve_to
+            };
+            let left = expression(l, context, ns, symtable, diagnostics, br)?;
+            let right = expression(r, context, ns, symtable, diagnostics, br)?;
             check_var_usage_expression(ns, &left, &right, symtable);
-            let cond = expression(c, context, ns, symtable, diagnostics, resolve_to)?;
+            let cond = expression(
+                c,
+                context,
+                ns,
+                symtable,
+                diagnostics,
+                ResolveTo::Type(&Type::Bool),
+            )?;
             used_variable(ns, &cond, symtable);
 
             let cond = cond.cast(&c.loc(), &Type::Bool, true, ns, diagnostics)?;
 
-            let ty = coerce(&left.ty(), &l.loc(), &right.ty(), &r.loc(), ns, diagnostics)?;
+            let ty = match (&left, &right) {
+                (
+                    Expression::NumberLiteral {
+                        ty: Type::Int(ln), ..
+                    },
+                    Expression::NumberLiteral {
+                        loc: rl,
+                        ty: Type::Uint(rn),
+                        value: rv,
+                    },
+                ) if crate::sema::eval::overflow_diagnostic(rv, &Type::Int((*ln).max(*rn)), rl)
+                    .is_none() =>
+                {
+                    Type::Int((*ln).max(*rn))
+                }
+                (
+                    Expression::NumberLiteral {
+                        loc: ll,
+                        ty: Type::Uint(ln),
+                        value: lv,
+                    },
+                    Expression::NumberLiteral {
+                        ty: Type::Int(rn), ..
+                    },
+                ) if crate::sema::eval::overflow_diagnostic(lv, &Type::Int((*ln).max(*rn)), ll)
+                    .is_none() =>
+                {
+                    Type::Int((*ln).max(*rn))
+                }
+                _ => coerce(&left.ty(), &l.loc(), &right.ty(), &r.loc(), ns, diagnostics)?,
+            };
             let left = left.cast(&l.loc(), &ty, true, ns, diagnostics)?;
             let right = right.cast(&r.loc(), &ty, true, ns, diagnostics)?;
 
@@ -778,4 +823,12 @@ fn more(
     };
 
     Ok(expr)
+}
+
+fn is_int_literal(e: &pt::Expression) -> bool {
+    match e {
+        pt::Expression::NumberLiteral(..) => true,
+        pt::Expression::Negate(_, x) | pt::Expression::Parenthesis(_, x) => is_int_literal(x),
+        _ => false,
+    }
 }
