@@ -63,6 +63,7 @@ mod math;
 mod modifiers;
 mod multiple_returns;
 mod mutability;
+mod names_of_functions;
 mod nested_structs;
 mod print;
 mod range_checks;

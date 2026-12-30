@@ -628,3 +628,26 @@ fn virtual_function_member_access() {
     runtime.function("create", vec![]);
     assert_eq!(runtime.output(), vec![1, 2, 3, 4]);
 }
+
+/// `value(uint32)` and `value__uint32()` had the same name in the binary
+#[test]
+fn name_with_type() {
+    let mut runtime = build_solidity(
+        r#"contract Test {
+            function value(uint32 x) internal pure returns (uint32) {
+                return x + 1;
+            }
+
+            function value__uint32() internal pure returns (uint32) {
+                return 7;
+            }
+
+            function total() public pure returns (uint32) {
+                return value(1) * 100 + value__uint32();
+            }
+        }"#,
+    );
+
+    runtime.function("total", Vec::new());
+    assert_eq!(runtime.output(), 207u32.encode());
+}
