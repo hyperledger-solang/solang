@@ -317,17 +317,7 @@ fn resolve_import(
 
                     let symbol = rename_to.as_ref().unwrap_or(from);
 
-                    // Only add symbol if it does not already exist with same definition
-                    if let Some(existing) =
-                        ns.variable_symbols
-                            .get(&(file_no, None, symbol.name.clone()))
-                    {
-                        if existing == &import {
-                            continue;
-                        }
-                    }
-
-                    ns.add_symbol(file_no, None, symbol, import);
+                    ns.import_symbol(file_no, None, symbol, import);
                 } else if let Some(import) =
                     ns.function_symbols
                         .get(&(import_file_no, None, from.name.to_owned()))
@@ -336,17 +326,7 @@ fn resolve_import(
 
                     let symbol = rename_to.as_ref().unwrap_or(from);
 
-                    // Only add symbol if it does not already exist with same definition
-                    if let Some(existing) =
-                        ns.function_symbols
-                            .get(&(file_no, None, symbol.name.clone()))
-                    {
-                        if existing == &import {
-                            continue;
-                        }
-                    }
-
-                    ns.add_symbol(file_no, None, symbol, import);
+                    ns.import_symbol(file_no, None, symbol, import);
                 } else {
                     ns.diagnostics.push(ast::Diagnostic::error(
                         from.loc,
@@ -378,17 +358,7 @@ fn resolve_import(
                     loc: filename.loc,
                 };
 
-                // Only add symbol if it does not already exist with same definition
-                if let Some(existing) =
-                    ns.variable_symbols
-                        .get(&(file_no, contract_no, name.clone()))
-                {
-                    if existing == &symbol {
-                        continue;
-                    }
-                }
-
-                ns.add_symbol(file_no, contract_no, &new_symbol, symbol);
+                ns.import_symbol(file_no, contract_no, &new_symbol, symbol);
             }
 
             let exports = ns
@@ -409,14 +379,7 @@ fn resolve_import(
                     loc: filename.loc,
                 };
 
-                // Only add symbol if it does not already exist with same definition
-                if let Some(existing) = ns.function_symbols.get(&(file_no, None, name.clone())) {
-                    if existing == &symbol {
-                        continue;
-                    }
-                }
-
-                ns.add_symbol(file_no, None, &new_symbol, symbol);
+                ns.import_symbol(file_no, None, &new_symbol, symbol);
             }
         }
         pt::Import::GlobalSymbol(_, symbol, _) => {
