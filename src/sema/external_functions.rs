@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::sema::ast::{Builtin, DestructureField, Expression, Namespace, Statement};
+use crate::sema::ast::{Builtin, DestructureField, Expression, Function, Namespace, Statement};
 use crate::sema::Recurse;
 use indexmap::IndexSet;
 use solang_parser::pt;
@@ -23,12 +23,17 @@ pub fn add_external_functions(contract_no: usize, ns: &mut Namespace) {
         }
     }
 
-    for function_no in ns.contracts[contract_no].all_functions.keys() {
-        let func = &ns.functions[*function_no];
-
-        for stmt in &func.body {
-            stmt.recurse(&mut call_list, check_statement);
+    // arguments for the constructor of a base contract, `contract C is Base(f()) {}`
+    for base_no in ns.contract_bases(contract_no) {
+        for base in &ns.contracts[base_no].bases {
+            if let Some((_, args)) = &base.constructor {
+                check_arguments(args, &mut call_list);
+            }
         }
+    }
+
+    for function_no in ns.contracts[contract_no].all_functions.keys() {
+        check_function(&ns.functions[*function_no], &mut call_list);
     }
 
     // we've now collected all the functions which are called.
@@ -36,11 +41,7 @@ pub fn add_external_functions(contract_no: usize, ns: &mut Namespace) {
         let mut new_call_list = CallList::default();
 
         for function_no in &call_list.solidity {
-            let func = &ns.functions[*function_no];
-
-            for stmt in &func.body {
-                stmt.recurse(&mut new_call_list, check_statement);
-            }
+            check_function(&ns.functions[*function_no], &mut new_call_list);
         }
 
         // add functions to contract functions list
@@ -105,6 +106,26 @@ pub fn add_external_functions(contract_no: usize, ns: &mut Namespace) {
     ns.contracts[contract_no].emits_events = emits_events;
 }
 
+/// Collect the calls in a function, including those in the arguments of its modifiers and, for a
+/// constructor, in the arguments of the base constructors
+fn check_function(func: &Function, call_list: &mut CallList) {
+    check_arguments(&func.modifiers, call_list);
+
+    for (_, _, args) in func.bases.values() {
+        check_arguments(args, call_list);
+    }
+
+    for stmt in &func.body {
+        stmt.recurse(call_list, check_statement);
+    }
+}
+
+fn check_arguments(args: &[Expression], call_list: &mut CallList) {
+    for arg in args {
+        arg.recurse(call_list, check_expression);
+    }
+}
+
 fn check_expression(expr: &Expression, call_list: &mut CallList) -> bool {
     match expr {
         Expression::UserDefinedOperator { function_no, .. }
@@ -140,12 +161,11 @@ fn check_statement(stmt: &Statement, call_list: &mut CallList) -> bool {
         Statement::If(_, _, cond, _, _) => {
             cond.recurse(call_list, check_expression);
         }
-        Statement::For {
-            cond: Some(cond), ..
-        } => {
-            cond.recurse(call_list, check_expression);
+        Statement::For { cond, next, .. } => {
+            for expr in cond.iter().chain(next) {
+                expr.recurse(call_list, check_expression);
+            }
         }
-        Statement::For { cond: None, .. } => (),
         Statement::DoWhile(_, _, _, cond) | Statement::While(_, _, cond, _) => {
             cond.recurse(call_list, check_expression);
         }
