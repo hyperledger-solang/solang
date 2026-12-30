@@ -811,7 +811,21 @@ pub fn function(
 
     let id = func.name.as_ref().unwrap();
 
-    if let Some(prev) = ns.functions.iter().find(|f| fdecl.signature == f.signature) {
+    // Functions of other files are only visible if they are imported, possibly with another name
+    let visible_functions = match ns
+        .function_symbols
+        .get(&(file_no, None, id.name.to_owned()))
+    {
+        Some(Symbol::Function(functions)) => functions.as_slice(),
+        _ => &[],
+    };
+    let parameters = |signature: &str| signature[signature.find('(').unwrap()..].to_owned();
+
+    if let Some(prev) = visible_functions
+        .iter()
+        .map(|(_, func_no)| &ns.functions[*func_no])
+        .find(|f| parameters(&fdecl.signature) == parameters(&f.signature))
+    {
         ns.diagnostics.push(Diagnostic::error_with_note(
             func.loc_prototype,
             format!("overloaded {} with this signature already exist", func.ty),
