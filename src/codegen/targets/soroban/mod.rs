@@ -1469,7 +1469,10 @@ pub(crate) fn soroban_storage_delete(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> bool {
-    if !is_descent_storage_expr(expr) {
+    // A whole state variable (`delete items;`) is not a descent expression,
+    // but it is handled here too: see the `None` arm below.
+    let is_whole_variable = matches!(expr, ast::Expression::StorageVariable { .. });
+    if !is_descent_storage_expr(expr) && !is_whole_variable {
         return false;
     }
     let (_, path, storage_type) =
@@ -1480,7 +1483,18 @@ pub(crate) fn soroban_storage_delete(
             let def = soroban_default_handle(&expr.loc(), ty, cfg, vartab, ns);
             path_store(&path, def, &storage_type, cfg, vartab, ns);
         }
-        None => return false,
+        None => {
+            // Deleting a whole state variable must reset it to its default
+            // value, exactly like the field/element cases above (and like the
+            // constructor, which stores a default host object for arrays,
+            // strings, bytes, structs and mappings). Falling back to deleting
+            // the ledger entry left later reads loading a missing entry,
+            // which yields a tagged zero `Val` rather than a valid host
+            // object handle, so e.g. `items.length` after `delete items;`
+            // trapped in `vec_len` with HostError(Value, InvalidInput).
+            let def = soroban_default_handle(&expr.loc(), ty, cfg, vartab, ns);
+            path_store(&path, def, &storage_type, cfg, vartab, ns);
+        }
     }
     true
 }
