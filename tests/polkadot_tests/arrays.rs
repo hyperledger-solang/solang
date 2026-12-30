@@ -1463,6 +1463,39 @@ fn abi_encode_dynamic_array6() {
     }
 }
 
+/// The index of `list[i++]++` must be evaluated once
+#[test]
+fn increment_with_side_effect_in_index() {
+    let mut runtime = build_solidity(
+        r#"
+        contract foo {
+            struct point {
+                int32 x;
+                int32 y;
+            }
+
+            point[] points;
+
+            function test() public {
+                int32[] list = new int32[](3);
+                uint32 i = 0;
+                list[i++]++;
+                assert(i == 1 && list[0] == 1 && list[1] == 0);
+                --list[i++];
+                assert(i == 2 && list[1] == -1 && list[2] == 0);
+
+                points.push(point(1, 2));
+                points.push(point(3, 4));
+                i = 0;
+                points[i++].y++;
+                assert(i == 1 && points[0].y == 3 && points[1].y == 4);
+            }
+        }"#,
+    );
+
+    runtime.function("test", Vec::new());
+}
+
 #[test]
 fn large_index_ty_in_bounds() {
     let mut runtime = build_solidity(
