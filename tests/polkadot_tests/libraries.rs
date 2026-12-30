@@ -121,6 +121,40 @@ fn using() {
 }
 
 #[test]
+fn using_named_arguments() {
+    let mut runtime = build_solidity(
+        r#"
+        contract C {
+            using Math for Math.Counter;
+            Math.Counter counter;
+
+            function test() public returns (uint64) {
+                counter.value = 6;
+                counter.update({increment: 3, factor: 7});
+                return counter.value;
+            }
+        }
+
+        library Math {
+            struct Counter { uint64 value; }
+
+            function update(Counter storage self, uint64 factor, uint64 increment) internal {
+                self.value = self.value * factor + increment;
+            }
+
+            function update(Counter storage self, bool reset) internal {
+                if (reset) self.value = 0;
+            }
+        }
+        "#,
+    );
+
+    runtime.constructor(0, Vec::new());
+    runtime.function("test", Vec::new());
+    assert_eq!(runtime.output(), 45u64.encode());
+}
+
+#[test]
 fn using_in_base() {
     let mut runtime = build_solidity(
         r#"

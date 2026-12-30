@@ -1632,7 +1632,7 @@ pub(super) fn method_call_pos_args(
         func,
         &var_expr,
         context,
-        args,
+        using::UsingArgs::Positional(args),
         symtable,
         &mut resolve_using_diagnostics,
         ns,
@@ -1883,6 +1883,27 @@ pub(super) fn method_call_named_args(
             diagnostics,
             resolve_to,
         );
+    }
+
+    if let Some(expr) = using::try_resolve_using_call(
+        loc,
+        func_name,
+        &var_expr,
+        context,
+        using::UsingArgs::Named(args),
+        symtable,
+        diagnostics,
+        ns,
+        resolve_to,
+    )? {
+        if let Some(loc) = call_args_loc {
+            diagnostics.push(Diagnostic::error(
+                loc,
+                "call arguments not allowed on internal calls".to_string(),
+            ));
+            return Err(());
+        }
+        return Ok(expr);
     }
 
     diagnostics.push(Diagnostic::error(
@@ -2777,6 +2798,7 @@ fn contract_call_named_args(
         return Err(());
     }
 
+    let allow_extension = call_args.is_empty();
     let (call_args, name_matches) = match preprocess_contract_call(
         loc,
         call_args,
@@ -2900,6 +2922,22 @@ fn contract_call_named_args(
 
     match resolved_calls.len() {
         0 => {
+            if let Some(receiver) = var_expr.as_ref().filter(|_| allow_extension) {
+                if let Some(expr) = using::try_resolve_using_call(
+                    loc,
+                    func_name,
+                    receiver,
+                    context,
+                    using::UsingArgs::Named(args),
+                    symtable,
+                    diagnostics,
+                    ns,
+                    resolve_to,
+                )? {
+                    return Ok(expr);
+                }
+            }
+
             diagnostics.extend(call_diagnostics);
 
             if name_matches.is_empty() {
@@ -3054,7 +3092,7 @@ fn contract_call_pos_args(
                     func,
                     var,
                     context,
-                    args,
+                    using::UsingArgs::Positional(args),
                     symtable,
                     diagnostics,
                     ns,

@@ -13,7 +13,7 @@ use crate::sema::expression::resolve_expression::expression;
 use crate::sema::namespace::ResolveTypeContext;
 use solang_parser::pt::CodeLocation;
 use solang_parser::pt::{self};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Resolve a using declaration in either file scope or contract scope
 pub(crate) fn using_decl(
@@ -417,12 +417,17 @@ pub(crate) fn user_defined_operator_binding<'a>(
         })
 }
 
+pub(super) enum UsingArgs<'a> {
+    Positional(&'a [pt::Expression]),
+    Named(&'a [pt::NamedArgument]),
+}
+
 pub(super) fn try_resolve_using_call(
     loc: &pt::Loc,
     func: &pt::Identifier,
     self_expr: &Expression,
     context: &mut ExprContext,
-    args: &[pt::Expression],
+    args: UsingArgs<'_>,
     symtable: &mut Symtable,
     diagnostics: &mut Diagnostics,
     ns: &mut Namespace,
@@ -444,6 +449,28 @@ pub(super) fn try_resolve_using_call(
         ));
     }
 
+    if functions.is_empty() {
+        return Ok(None);
+    }
+
+    let mut named = HashMap::new();
+    let count = match args {
+        UsingArgs::Positional(args) => args.len(),
+        UsingArgs::Named(args) => {
+            for arg in args {
+                if named.insert(arg.name.name.as_str(), &arg.expr).is_some() {
+                    diagnostics.push(Diagnostic::error(
+                        arg.name.loc,
+                        format!("duplicate argument with name '{}'", arg.name.name),
+                    ));
+                    return Err(());
+                }
+            }
+            args.len()
+        }
+    };
+
+    let mut resolved = None;
     let mut name_matches = 0;
     let mut errors = Diagnostics::default();
 
@@ -454,16 +481,18 @@ pub(super) fn try_resolve_using_call(
         }
 
         name_matches += 1;
+        // Diagnostics from a rejected overload must not disqualify the next one.
+        errors = Diagnostics::default();
 
         let params_len = libfunc.params.len();
 
-        if params_len != args.len() + 1 {
+        if params_len != count + 1 {
             errors.push(Diagnostic::error(
                 *loc,
                 format!(
                     "using function expects {} arguments, {} provided (including self)",
                     params_len,
-                    args.len() + 1
+                    count + 1
                 ),
             ));
             continue;
@@ -482,9 +511,32 @@ pub(super) fn try_resolve_using_call(
             Err(()) => continue,
         }
 
-        // check if arguments can be implicitly casted
-        for (i, arg) in args.iter().enumerate() {
-            let ty = ns.functions[function_no].params[i + 1].ty.clone();
+        // The receiver already supplies the first parameter.
+        for i in 1..params_len {
+            let param = &ns.functions[function_no].params[i];
+            let arg = match args {
+                UsingArgs::Positional(args) => &args[i - 1],
+                UsingArgs::Named(_) => {
+                    let Some(id) = &param.id else {
+                        errors.push(Diagnostic::error(
+                            *loc,
+                            "cannot use named arguments for an unnamed parameter".into(),
+                        ));
+                        matches = false;
+                        break;
+                    };
+                    let Some(arg) = named.get(id.name.as_str()) else {
+                        errors.push(Diagnostic::error(
+                            *loc,
+                            format!("missing argument '{}' to function '{}'", id.name, func.name),
+                        ));
+                        matches = false;
+                        break;
+                    };
+                    *arg
+                }
+            };
+            let ty = param.ty.clone();
 
             let arg = match expression(
                 arg,
@@ -509,7 +561,7 @@ pub(super) fn try_resolve_using_call(
                 }
             }
         }
-        if !matches {
+        if !matches || errors.any_errors() {
             continue;
         }
 
@@ -534,7 +586,7 @@ pub(super) fn try_resolve_using_call(
             identifiers: vec![func.clone()],
         };
 
-        return Ok(Some(Expression::InternalFunctionCall {
+        let call = Expression::InternalFunctionCall {
             loc: *loc,
             returns,
             function: Box::new(Expression::InternalFunction {
@@ -545,7 +597,21 @@ pub(super) fn try_resolve_using_call(
                 signature: None,
             }),
             args: cast_args,
-        }));
+        };
+        if matches!(args, UsingArgs::Positional(_)) {
+            return Ok(Some(call));
+        }
+        if resolved.replace(call).is_some() {
+            diagnostics.push(Diagnostic::error(
+                *loc,
+                "function call can be resolved to multiple functions".into(),
+            ));
+            return Err(());
+        }
+    }
+
+    if resolved.is_some() {
+        return Ok(resolved);
     }
 
     match name_matches {
@@ -556,6 +622,24 @@ pub(super) fn try_resolve_using_call(
             Err(())
         }
         _ => {
+            // Report errors in the arguments themselves before a generic overload mismatch.
+            if let UsingArgs::Named(args) = args {
+                let mut arg_errors = Diagnostics::default();
+                for arg in args {
+                    let _ = expression(
+                        &arg.expr,
+                        context,
+                        ns,
+                        symtable,
+                        &mut arg_errors,
+                        ResolveTo::Unknown,
+                    );
+                }
+                if arg_errors.any_errors() {
+                    diagnostics.extend(arg_errors);
+                    return Err(());
+                }
+            }
             diagnostics.push(Diagnostic::error(
                 *loc,
                 "cannot find overloaded function which matches signature".to_string(),
