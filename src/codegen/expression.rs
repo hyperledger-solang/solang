@@ -2863,10 +2863,17 @@ fn expr_builtin(
 
             let value = ns.contracts[*no].id.name.as_bytes().to_owned();
 
-            Expression::BytesLiteral {
+            // Build the name like a string literal: a string in memory, not a raw constant
+            // (which the Soroban encoder cannot return).
+            Expression::AllocDynamicBytes {
                 loc: *loc,
                 ty: Type::String,
-                value,
+                size: Box::new(Expression::NumberLiteral {
+                    loc: *loc,
+                    ty: Type::Uint(32),
+                    value: value.len().into(),
+                }),
+                initializer: Some(value),
             }
         }
         ast::Builtin::TypeInterfaceId => {
