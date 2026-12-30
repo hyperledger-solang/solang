@@ -508,7 +508,13 @@ impl Expression {
                 })
             }
 
-            (Type::Bytes(1), Type::Uint(8)) | (Type::Uint(8), Type::Bytes(1)) => Ok(self.clone()),
+            (Type::Bytes(1), Type::Uint(8)) | (Type::Uint(8), Type::Bytes(1)) => {
+                Ok(Expression::Cast {
+                    loc: *loc,
+                    to: to.clone(),
+                    expr: Box::new(self.clone()),
+                })
+            }
             (Type::Uint(from_len), Type::Uint(to_len)) => match from_len.cmp(to_len) {
                 Ordering::Greater => {
                     if implicit {
