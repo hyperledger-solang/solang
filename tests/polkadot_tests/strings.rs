@@ -442,6 +442,49 @@ fn bytes_storage() {
     assert_eq!(runtime.output(), vec!(0u8).encode());
 }
 
+/// A store must not be removed if a byte is read or changed after it
+#[test]
+fn bytes_storage_needed_stores() {
+    let mut runtime = build_solidity(
+        r#"
+        contract foo {
+            bytes bar = "hello";
+
+            function change() public returns (bytes) {
+                bar[0] = 0x41;
+                bar[1] = 0x42;
+                return bar;
+            }
+
+            function assign_first() public returns (bytes) {
+                bar = "world";
+                bar[1] = 0x43;
+                return bar;
+            }
+
+            function read() public returns (bytes1, bytes1) {
+                bar[1] = 0x44;
+                bytes1 first = bar[1];
+                bar = "world";
+                bytes1 second = bar[1];
+                bar = "";
+                return (first, second);
+            }
+        }"#,
+    );
+
+    runtime.constructor(0, Vec::new());
+
+    runtime.function("change", Vec::new());
+    assert_eq!(runtime.output(), b"ABllo".to_vec().encode());
+
+    runtime.function("assign_first", Vec::new());
+    assert_eq!(runtime.output(), b"wCrld".to_vec().encode());
+
+    runtime.function("read", Vec::new());
+    assert_eq!(runtime.output(), (0x44u8, 0x6fu8).encode());
+}
+
 #[test]
 fn bytes_storage_subscript() {
     #[derive(Debug, PartialEq, Eq, Encode, Decode)]
