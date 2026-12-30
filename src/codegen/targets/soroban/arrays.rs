@@ -2,7 +2,7 @@
 
 use super::encoding::{soroban_decode_arg, soroban_storage_encode_arg};
 use super::storage_path::{lower_storage_path, path_load_or_default, path_store};
-use super::{load_raw_handle, soroban_host_call, soroban_vec_handle_ty};
+use super::{load_raw_handle, soroban_default_handle, soroban_host_call, soroban_vec_handle_ty};
 use crate::codegen::cfg::ControlFlowGraph;
 use crate::codegen::expression::expression;
 use crate::codegen::interface::TargetCodegen;
@@ -53,7 +53,16 @@ pub(crate) fn soroban_storage_push(
         expression(&args[1], cfg, contract_no, func, ns, vartab, opt, target)
     } else {
         let elem_ty = vec_ty.storage_array_elem().deref_into();
-        elem_ty.default(ns).unwrap()
+        match elem_ty {
+            // There is no zero address on Soroban, and a mapping (or a struct containing one)
+            // has no plain default value. Push the Soroban default for these instead.
+            Type::Address(_) | Type::Contract(_) => {
+                soroban_default_handle(loc, &elem_ty, cfg, vartab, ns)
+            }
+            _ => elem_ty
+                .default(ns)
+                .unwrap_or_else(|| soroban_default_handle(loc, &elem_ty, cfg, vartab, ns)),
+        }
     };
     let (dest, path, storage_type) =
         lower_storage_path(base, cfg, contract_no, func, ns, vartab, opt, target);
