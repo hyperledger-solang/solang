@@ -658,3 +658,40 @@ fn string_encoded_length() {
     );
     runtime.function("strlen", vec![]);
 }
+
+#[test]
+fn literal_in_branch() {
+    let mut runtime = build_solidity(
+        r##"
+        contract foo {
+            event Level(string text);
+
+            function level(uint32 amount) public returns (string) {
+                string text = "low";
+                if (amount > 10) {
+                    text = "high";
+                }
+                emit Level(text);
+                return string.concat(text, "!");
+            }
+
+            // https://github.com/hyperledger-solang/solang/issues/2055
+            function color(uint8 y) public returns (string) {
+                string pc = y == 22 ? "#8B4513" : "#a0522d";
+                return string(abi.encodePacked(pc));
+            }
+        }"##,
+    );
+
+    runtime.constructor(0, Vec::new());
+
+    for (amount, expected) in [(10u32, "low!"), (11, "high!")] {
+        runtime.function("level", amount.encode());
+        assert_eq!(runtime.output(), expected.encode());
+    }
+
+    for (y, expected) in [(22u8, "#8B4513"), (23, "#a0522d")] {
+        runtime.function("color", y.encode());
+        assert_eq!(runtime.output(), expected.encode());
+    }
+}

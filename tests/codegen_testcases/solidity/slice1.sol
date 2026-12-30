@@ -90,4 +90,31 @@ contract c {
 		// x modified via y
 // CHECK: alloc string uint32 4 "foo8"
 	}
+
+// BEGIN-CHECK: c::function::test9
+	function test9(bool c) public pure {
+		string x = "foo9";
+
+		if (c) {
+			x = "bar9";
+		}
+
+		print(x);
+		// both values can reach print(), so they must have the same type as the variable
+// CHECK: alloc string uint32 4 "foo9"
+// CHECK: alloc string uint32 4 "bar9"
+	}
+
+// BEGIN-CHECK: c::function::test10
+	function test10(bool c) public pure {
+		string x = "foo10";
+
+		if (c) {
+			print("bar10");
+		}
+
+		print(x);
+		// x has the same value on both paths
+// CHECK: alloc slice bytes1 uint32 5 "foo10"
+	}
 }
