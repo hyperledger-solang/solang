@@ -326,6 +326,35 @@ fn constant_overflow_checks() {
 }
 
 #[test]
+fn constant_shift_by_large_amount() {
+    let file = r#"
+    contract test_contract {
+        uint32 constant left = uint32(3) << 1099511627776;
+
+        function shift() public returns (uint32) {
+            return uint32(3) << 1099511627776;
+        }
+
+        function shift_same_width() public returns (uint64) {
+            return uint64(3) << uint64(1099511627776);
+        }
+
+        // no diagnostic
+        function shift_right() public returns (uint32) {
+            return uint32(3) >> 1099511627776;
+        }
+    }
+        "#;
+    let ns = parse(file);
+    let errors = ns.diagnostics.errors();
+
+    assert_eq!(errors.len(), 3);
+    for error in errors {
+        assert_eq!(error.message, "left shift by 1099511627776 is not possible");
+    }
+}
+
+#[test]
 fn test_types() {
     let file = r#"
     contract test_contract {

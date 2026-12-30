@@ -1718,7 +1718,8 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
             let left = expression(target, bin, left, vartab, function).into_int_value();
             let right = expression(target, bin, right, vartab, function).into_int_value();
 
-            let shifted = bin.builder.build_left_shift(left, right, "").unwrap();
+            let amount = shift_amount(bin, left, right);
+            let shifted = bin.builder.build_left_shift(left, amount, "").unwrap();
             // LLVM leaves a shift by the bit width or more undefined; Solidity gives 0.
             let too_big = shift_too_big(bin, left, right);
             bin.builder
@@ -1734,9 +1735,10 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
             let left = expression(target, bin, left, vartab, function).into_int_value();
             let right = expression(target, bin, right, vartab, function).into_int_value();
 
+            let amount = shift_amount(bin, left, right);
             let shifted = bin
                 .builder
-                .build_right_shift(left, right, *signed, "")
+                .build_right_shift(left, amount, *signed, "")
                 .unwrap();
             // Shifting out every bit leaves 0, or -1 (all sign bits) for a negative signed value.
             let all_out = if *signed {
@@ -3441,6 +3443,18 @@ fn basic_value_to_slice<'a>(
             "emitting expression as slice",
             "unsupported source expression",
         ),
+    }
+}
+
+/// LLVM wants both arguments of a shift to have the same width. The right argument can be wider than
+/// the left one. Truncating it is only valid together with the check in `shift_too_big()`.
+fn shift_amount<'a>(bin: &Binary<'a>, left: IntValue<'a>, right: IntValue<'a>) -> IntValue<'a> {
+    if right.get_type().get_bit_width() > left.get_type().get_bit_width() {
+        bin.builder
+            .build_int_truncate(right, left.get_type(), "shift_amount")
+            .unwrap()
+    } else {
+        right
     }
 }
 
