@@ -425,7 +425,7 @@ fn read_expression(expr: &Expression, state: &mut StateCheck) -> bool {
             kind: Builtin::ArrayPush | Builtin::ArrayPop,
             args,
             ..
-        } if args[0].ty().is_contract_storage() => {
+        } if args[0].ty().is_contract_storage() || args[0].bytes_of_storage_string().is_some() => {
             state.data_account |= DataAccountUsage::WRITE;
             state.write(loc)
         }
