@@ -231,3 +231,47 @@ fn struct_string_field_whole_rw_length() {
         "sibling scalar isolated"
     );
 }
+
+#[test]
+fn storage_bytes_zero_arg_push_appends_zero_byte() {
+    let src = r#"
+        contract c {
+            struct S { bytes buf; }
+            bytes public persistent data;
+            bytes public instance inst_data;
+            S s;
+
+            function push_empty() public { data.push(); }
+            function push_and_return() public returns (bytes1) { return data.push(); }
+            function push_byte(bytes1 v) public { data.push(v); }
+            function get_data() public view returns (bytes memory) { return data; }
+
+            function push_inst_empty() public { inst_data.push(); }
+            function get_inst() public view returns (bytes memory) { return inst_data; }
+
+            function push_struct_empty() public { s.buf.push(); }
+            function get_struct_buf() public view returns (bytes memory) { return s.buf; }
+        }
+    "#;
+    let runtime = build_solidity(src, |_| {});
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+    let b1 = |b: u8| BytesN::from_array(env, &[b]);
+
+    runtime.invoke_contract(addr, "push_byte", vec![b1(0xAA).into_val(env)]);
+    runtime.invoke_contract(addr, "push_empty", vec![]);
+    let ret = runtime.invoke_contract(addr, "push_and_return", vec![]);
+    assert_eq!(BytesN::<1>::from_val(env, &ret), b1(0x00));
+    runtime.invoke_contract(addr, "push_byte", vec![b1(0xFF).into_val(env)]);
+
+    let got = runtime.invoke_contract(addr, "get_data", vec![]);
+    assert!(bytes_eq(env, &got, &[0xAA, 0x00, 0x00, 0xFF]));
+
+    runtime.invoke_contract(addr, "push_inst_empty", vec![]);
+    let inst = runtime.invoke_contract(addr, "get_inst", vec![]);
+    assert!(bytes_eq(env, &inst, &[0x00]));
+
+    runtime.invoke_contract(addr, "push_struct_empty", vec![]);
+    let buf = runtime.invoke_contract(addr, "get_struct_buf", vec![]);
+    assert!(bytes_eq(env, &buf, &[0x00]));
+}
