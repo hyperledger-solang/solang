@@ -162,6 +162,13 @@ pub fn used_variable(ns: &mut Namespace, exp: &Expression, symtable: &mut Symtab
             used_variable(ns, array, symtable);
         }
 
+        // `bytes2(x)` on a `bytes4 x` is resolved to a shift followed by a truncation (and
+        // widening to a zero extension followed by a shift), so look through shifts too.
+        Expression::ShiftLeft { left, right, .. } | Expression::ShiftRight { left, right, .. } => {
+            used_variable(ns, left, symtable);
+            used_variable(ns, right, symtable);
+        }
+
         Expression::StorageLoad { expr, .. }
         | Expression::Load { expr, .. }
         | Expression::SignExt { expr, .. }
