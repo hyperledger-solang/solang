@@ -447,7 +447,7 @@ impl Expression {
 
                 let to_width = enum_ty.ty.bits(ns);
 
-                // TODO needs runtime checks
+                // the range is checked at runtime, see checking_enum_conversion()
                 match from_width.cmp(&to_width) {
                     Ordering::Greater => Ok(Expression::Trunc {
                         loc: *loc,
