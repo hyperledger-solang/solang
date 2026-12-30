@@ -264,7 +264,7 @@ an `authority` accounts rather than an owner account.
 
 A modifier cannot have visibility (e.g. ``public``) or mutability (e.g. ``view``) specified,
 since a modifier is never externally callable. Modifiers can only be used by attaching them
-to functions.
+to functions and constructors.
 
 A modifier can have arguments, just like regular functions. Here if the price is less
 than 50, `foo()` itself will never be executed, and execution will return to the caller with
@@ -288,6 +288,15 @@ Modifiers can be inherited or declared ``virtual`` in a base contract and then o
 functions can be.
 
 .. include:: ../examples/polkadot/function_override_modifiers.sol
+  :code: solidity
+
+If a modifier is overridden, then the modifier of a base contract can still be used with the name of the
+contract in front, for example ``Base.only_owner``.
+
+A constructor can have modifiers and arguments for its base contracts in any order. The constructors of the
+base contracts always run first, then the modifiers, and then the body of the constructor.
+
+.. include:: ../examples/constructor_modifier.sol
   :code: solidity
 
 Calling an external function using ``call()``
