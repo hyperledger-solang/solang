@@ -5,6 +5,34 @@ use std::fs::File;
 use tempfile::TempDir;
 
 #[test]
+fn doc_return_values() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("Amounts.sol"),
+        r#"contract Amounts {
+    /// @return fee Service fee
+    /// @return Total amount
+    /// @return Approved
+    function amounts() external pure returns (uint, uint fee, bool) {
+        return (10, 2, true);
+    }
+}"#,
+    )
+    .unwrap();
+
+    cargo_bin_cmd!("solang")
+        .current_dir(tmp.path())
+        .args(["doc", "--target", "solana", "Amounts.sol"])
+        .assert()
+        .success();
+
+    let html = std::fs::read_to_string(tmp.path().join("soldoc.html")).unwrap();
+    for description in ["Total amount", "Service fee", "Approved"] {
+        assert!(html.contains(&format!("<p>{description}")), "{html}");
+    }
+}
+
+#[test]
 fn create_output_dir() {
     let mut cmd = cargo_bin_cmd!("solang");
 

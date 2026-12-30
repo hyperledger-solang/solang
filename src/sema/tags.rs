@@ -120,7 +120,6 @@ pub fn resolve_tags(
                         continue;
                     }
                     let name = v[0];
-                    let value = v.get(1).unwrap_or(&"").to_string();
 
                     if let Some(no) = returns
                         .iter()
@@ -136,7 +135,7 @@ pub fn resolve_tags(
                                 loc,
                                 tag: String::from("return"),
                                 no,
-                                value,
+                                value: v.get(1).unwrap_or(&"").to_string(),
                             });
                         }
                     // find next unnamed return parameter without documentation tag
@@ -147,7 +146,7 @@ pub fn resolve_tags(
                             loc,
                             tag: String::from("return"),
                             no,
-                            value,
+                            value: c.value.to_owned(),
                         });
                     } else {
                         ns.diagnostics.push(Diagnostic::error(

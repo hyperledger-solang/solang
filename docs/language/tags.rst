@@ -32,6 +32,7 @@ The tags which are allowed:
 ``@param`` `name`
     Document a function parameter, field of struct or event. Requires a name of the field or parameter
 
-``@return`` `name`
-    Document a function return value. Requires a name of the field or parameter if the function returns
-    more than one value.
+``@return``
+    Document a function return value. If the function returns more than one value, start the description
+    of each named return value with its name. Write the descriptions for unnamed return values in
+    declaration order.
