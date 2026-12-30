@@ -64,6 +64,7 @@ mod modifiers;
 mod multiple_returns;
 mod mutability;
 mod nested_structs;
+mod new_contract;
 mod print;
 mod range_checks;
 mod recursive_structs;

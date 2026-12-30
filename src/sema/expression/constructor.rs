@@ -10,11 +10,30 @@ use crate::sema::expression::{ExprContext, ResolveTo};
 use crate::sema::namespace::ResolveTypeContext;
 use crate::sema::symtable::Symtable;
 use crate::sema::unused_variable::used_variable;
+use crate::Target;
 use solang_parser::diagnostics::Diagnostic;
 use solang_parser::pt;
 use solang_parser::pt::{CodeLocation, Visibility};
 use std::collections::BTreeMap;
 use std::mem::swap;
+
+/// Soroban creates contracts from the hash of a Wasm which is already on the ledger, so `new` cannot
+/// create a contract from its source.
+fn check_contract_creation_supported(
+    loc: &pt::Loc,
+    ns: &Namespace,
+    diagnostics: &mut Diagnostics,
+) -> Result<(), ()> {
+    if ns.target == Target::Soroban {
+        diagnostics.push(Diagnostic::error(
+            *loc,
+            "creating a contract with 'new' is not supported on Soroban. Upload the Wasm of the contract and use 'deployContract(wasm_hash, salt, args...)'".to_string(),
+        ));
+        return Err(());
+    }
+
+    Ok(())
+}
 
 /// Resolve an new contract expression with positional arguments
 fn constructor(
@@ -251,6 +270,8 @@ pub fn constructor_named_args(
             return Err(());
         }
     };
+
+    check_contract_creation_supported(loc, ns, diagnostics)?;
 
     let call_args = parse_call_args(
         loc,
@@ -553,6 +574,8 @@ pub fn new(
         }
         Type::String | Type::DynamicBytes => {}
         Type::Contract(n) => {
+            check_contract_creation_supported(loc, ns, diagnostics)?;
+
             let call_args = parse_call_args(
                 loc,
                 &call_args,
