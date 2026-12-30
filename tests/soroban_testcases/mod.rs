@@ -84,6 +84,7 @@ mod struct_single_field;
 mod struct_whole_rw;
 mod structs;
 mod super_calls;
+mod ternary_condition;
 mod timelock;
 mod timestamp;
 mod to_xdr;

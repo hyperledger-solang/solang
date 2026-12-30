@@ -1817,6 +1817,7 @@ fn destructure_values(
                 diagnostics,
                 ResolveTo::Type(&Type::Bool),
             )?;
+            let cond = cond.cast(&cond.loc(), &Type::Bool, true, ns, diagnostics)?;
 
             used_variable(ns, &cond, symtable);
             let left = destructure_values(
@@ -2040,6 +2041,7 @@ fn return_with_values(
                 diagnostics,
                 ResolveTo::Type(&Type::Bool),
             )?;
+            let cond = cond.cast(&cond.loc(), &Type::Bool, true, ns, diagnostics)?;
             used_variable(ns, &cond, symtable);
 
             let left = return_with_values(left, &left.loc(), context, symtable, ns, diagnostics)?;
