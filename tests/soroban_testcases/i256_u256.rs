@@ -569,6 +569,80 @@ fn u256_constants() {
 }
 
 #[test]
+fn signed_div_mod_by_constant_power_of_two() {
+    let runtime = build_solidity(
+        r#"contract math {
+            function div(int128 x) public pure returns (int128) { return x / 2; }
+            function mod(int128 x) public pure returns (int128) { return x % 8; }
+            function div_256(int256 x) public pure returns (int256) { return x / 2; }
+            function mod_256(int256 x) public pure returns (int256) { return x % 8; }
+        }"#,
+        |_| {},
+    );
+    let env = &runtime.env;
+    let addr = runtime.contracts.last().unwrap();
+
+    for x in [-17i128, -8, -7, -1, 0, 1, 7, 17, i128::MIN, i128::MAX] {
+        let res = runtime.invoke_contract(addr, "div", vec![x.into_val(env)]);
+        assert_eq!(i128::from_val(env, &res), x / 2, "{x} / 2");
+
+        let res = runtime.invoke_contract(addr, "mod", vec![x.into_val(env)]);
+        assert_eq!(i128::from_val(env, &res), x % 8, "{x} % 8");
+
+        let x_256 = I256::from_i128(env, x);
+        let res = runtime.invoke_contract(addr, "div_256", vec![x_256.into_val(env)]);
+        assert_eq!(I256::from_val(env, &res), I256::from_i128(env, x / 2));
+
+        let res = runtime.invoke_contract(addr, "mod_256", vec![x_256.into_val(env)]);
+        assert_eq!(I256::from_val(env, &res), I256::from_i128(env, x % 8));
+    }
+}
+
+#[test]
+fn signed_div_of_known_values() {
+    let runtime = build_solidity(
+        r#"contract math {
+            function div(bool c) public pure returns (int128) {
+                int128 x = -9;
+                if (c) x = -6;
+                return x / 3;
+            }
+
+            function limit(int128 x) public pure returns (int128, int128) {
+                int128 y = 10000000000000000001;
+                if (x > 1000) y = 50;
+                return (y / 3, y % 8);
+            }
+
+            function int64_min(bool c) public pure returns (int128) {
+                int128 x = -9223372036854775808;
+                if (c) x = -6;
+                return x / -1;
+            }
+        }"#,
+        |_| {},
+    );
+    let env = &runtime.env;
+    let addr = runtime.contracts.last().unwrap();
+
+    for (name, c, expected) in [
+        ("div", true, -2i128),
+        ("div", false, -3),
+        ("int64_min", true, 6),
+        ("int64_min", false, 1 << 63),
+    ] {
+        let res = runtime.invoke_contract(addr, name, vec![c.into_val(env)]);
+        assert_eq!(i128::from_val(env, &res), expected, "{name}({c})");
+    }
+
+    let res = runtime.invoke_contract(addr, "limit", vec![1i128.into_val(env)]);
+    assert_eq!(
+        <(i128, i128)>::from_val(env, &res),
+        (3333333333333333333, 1)
+    );
+}
+
+#[test]
 fn i256_storage() {
     let runtime = build_solidity(
         r#"contract math {

@@ -331,13 +331,8 @@ fn expression_reduce(expr: &Expression, vars: &Variables, ns: &mut Namespace) ->
 
                 expr.clone()
             }
+            // unsigned only, signed division rounds towards zero and a shift does not
             Expression::UnsignedDivide {
-                loc,
-                ty,
-                left,
-                right,
-            }
-            | Expression::SignedDivide {
                 loc,
                 ty,
                 left,
@@ -375,7 +370,7 @@ fn expression_reduce(expr: &Expression, vars: &Variables, ns: &mut Namespace) ->
                                         ty: ty.clone(),
                                         value: shift,
                                     }),
-                                    signed: ty.is_signed_int(ns),
+                                    signed: false,
                                 };
                             }
 
@@ -384,59 +379,26 @@ fn expression_reduce(expr: &Expression, vars: &Variables, ns: &mut Namespace) ->
                         }
                     }
 
-                    if ty.is_signed_int(ns) {
-                        if let (Some(left_max), Some(right_max)) =
-                            (get_max_signed(&left_values), get_max_signed(&right_values))
-                        {
-                            if left_max.to_i64().is_some() && right_max.to_i64().is_some() {
-                                ns.hover_overrides.insert(
-                                    *loc,
-                                    format!(
-                                        "{} divide optimized to int64 divide",
-                                        ty.to_string(ns),
-                                    ),
-                                );
+                    let left_max = get_max_unsigned(&left_values);
+                    let right_max = get_max_unsigned(&right_values);
 
-                                return Expression::SignExt {
-                                    loc: *loc,
-                                    ty: ty.clone(),
-                                    expr: Box::new(Expression::UnsignedDivide {
-                                        loc: *loc,
-                                        ty: Type::Int(64),
-                                        left: Box::new(
-                                            left.as_ref().clone().cast(&Type::Int(64), ns),
-                                        ),
-                                        right: Box::new(
-                                            right.as_ref().clone().cast(&Type::Int(64), ns),
-                                        ),
-                                    }),
-                                };
-                            }
-                        }
-                    } else {
-                        let left_max = get_max_unsigned(&left_values);
-                        let right_max = get_max_unsigned(&right_values);
+                    // If both values fit into u64, then the result must too
+                    if left_max.to_u64().is_some() && right_max.to_u64().is_some() {
+                        ns.hover_overrides.insert(
+                            *loc,
+                            format!("{} divide optimized to uint64 divide", ty.to_string(ns),),
+                        );
 
-                        // If both values fit into u64, then the result must too
-                        if left_max.to_u64().is_some() && right_max.to_u64().is_some() {
-                            ns.hover_overrides.insert(
-                                *loc,
-                                format!("{} divide optimized to uint64 divide", ty.to_string(ns),),
-                            );
-
-                            return Expression::ZeroExt {
+                        return Expression::ZeroExt {
+                            loc: *loc,
+                            ty: ty.clone(),
+                            expr: Box::new(Expression::UnsignedDivide {
                                 loc: *loc,
-                                ty: ty.clone(),
-                                expr: Box::new(Expression::UnsignedDivide {
-                                    loc: *loc,
-                                    ty: Type::Uint(64),
-                                    left: Box::new(left.as_ref().clone().cast(&Type::Uint(64), ns)),
-                                    right: Box::new(
-                                        right.as_ref().clone().cast(&Type::Uint(64), ns),
-                                    ),
-                                }),
-                            };
-                        }
+                                ty: Type::Uint(64),
+                                left: Box::new(left.as_ref().clone().cast(&Type::Uint(64), ns)),
+                                right: Box::new(right.as_ref().clone().cast(&Type::Uint(64), ns)),
+                            }),
+                        };
                     }
                 }
 
@@ -468,6 +430,11 @@ fn expression_reduce(expr: &Expression, vars: &Variables, ns: &mut Namespace) ->
 
                         for _ in 1..bits {
                             if cmp == right {
+                                // the result has the sign of the left, bitwise and is never negative
+                                if ty.is_signed_int(ns) {
+                                    return expr.clone();
+                                }
+
                                 ns.hover_overrides.insert(
                                     *loc,
                                     format!(
