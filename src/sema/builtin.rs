@@ -1740,6 +1740,12 @@ pub(super) fn resolve_method_call(
                         ));
                         return Err(());
                     }
+                } else {
+                    diagnostics.push(Diagnostic::error(
+                        id.loc,
+                        "extendTtl() is only supported on top-level state variables".to_string(),
+                    ));
+                    return Err(());
                 }
             }
 
