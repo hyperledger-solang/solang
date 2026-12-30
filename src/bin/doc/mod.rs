@@ -2,6 +2,7 @@
 
 use handlebars::Handlebars;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::prelude::*;
@@ -21,8 +22,6 @@ struct Field<'a> {
 
 #[derive(Serialize)]
 struct StructDecl<'a> {
-    #[serde(skip_serializing)]
-    loc: pt::Loc,
     name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     contract: Option<&'a str>,
@@ -39,8 +38,6 @@ struct StructDecl<'a> {
 
 #[derive(Serialize)]
 struct EventDecl<'a> {
-    #[serde(skip_serializing)]
-    loc: pt::Loc,
     name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     contract: Option<&'a str>,
@@ -58,8 +55,6 @@ struct EventDecl<'a> {
 
 #[derive(Serialize)]
 struct EnumDecl<'a> {
-    #[serde(skip_serializing)]
-    loc: pt::Loc,
     name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     contract: Option<&'a str>,
@@ -76,8 +71,6 @@ struct EnumDecl<'a> {
 
 #[derive(Serialize)]
 struct Contract<'a> {
-    #[serde(skip_serializing)]
-    loc: pt::Loc,
     name: &'a str,
     ty: String,
     variables: Vec<Variable<'a>>,
@@ -164,10 +157,22 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
         enums: Vec::new(),
     };
 
-    for file in files {
+    let mut seen_files = HashSet::new();
+    for (index, file) in files.iter().enumerate() {
+        // Each namespace numbers its own files, but shared imports have the same resolved path.
+        let new_files: Vec<_> = file
+            .files
+            .iter()
+            .map(|source| seen_files.insert(&source.path))
+            .collect();
+        let should_document = |loc| match loc {
+            pt::Loc::File(no, ..) => new_files[no],
+            _ => index == 0,
+        };
+
         // events
         for event_decl in &file.events {
-            if top.events.iter().any(|e| e.loc == event_decl.loc) {
+            if !should_document(event_decl.loc) {
                 continue;
             }
 
@@ -192,7 +197,6 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
                 author: get_tag("author", &event_decl.tags),
                 dev: get_tag("dev", &event_decl.tags),
                 anonymous: event_decl.anonymous,
-                loc: event_decl.id.loc,
                 field,
             });
         }
@@ -200,7 +204,7 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
         // structs
         for struct_decl in &file.structs {
             if let pt::Loc::File(..) = struct_decl.loc {
-                if top.structs.iter().any(|e| e.loc == struct_decl.loc) {
+                if !should_document(struct_decl.loc) {
                     continue;
                 }
 
@@ -222,7 +226,6 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
                     notice: get_tag("notice", &struct_decl.tags),
                     author: get_tag("author", &struct_decl.tags),
                     dev: get_tag("dev", &struct_decl.tags),
-                    loc: struct_decl.loc,
                     field,
                 });
             }
@@ -230,7 +233,7 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
 
         // enum
         for enum_decl in &file.enums {
-            if top.enums.iter().any(|e| e.loc == enum_decl.loc) {
+            if !should_document(enum_decl.loc) {
                 continue;
             }
 
@@ -247,7 +250,6 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
                 notice: get_tag("notice", &enum_decl.tags),
                 author: get_tag("author", &enum_decl.tags),
                 dev: get_tag("dev", &enum_decl.tags),
-                loc: enum_decl.loc,
                 field,
             });
         }
@@ -255,7 +257,7 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
         for contract_no in 0..file.contracts.len() {
             let contract = &file.contracts[contract_no];
 
-            if top.contracts.iter().any(|e| e.loc == contract.loc) {
+            if !should_document(contract.loc) {
                 continue;
             }
 
@@ -375,7 +377,6 @@ pub fn generate_docs(outdir: &OsString, files: &[ast::Namespace], verbose: bool)
             }
 
             top.contracts.push(Contract {
-                loc: contract.loc,
                 name: &contract.id.name,
                 ty: format!("{}", contract.ty),
                 title: get_tag("title", &contract.tags),

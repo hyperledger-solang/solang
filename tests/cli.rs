@@ -138,6 +138,50 @@ name = "solana"
 }
 
 #[test]
+fn doc_distinguishes_sources_with_matching_offsets() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("Shared.sol"),
+        "contract Shared { event Ping(); }",
+    )
+    .unwrap();
+    for name in ["A", "B"] {
+        std::fs::write(
+            tmp.path().join(format!("{name}.sol")),
+            format!(
+                r#"import "./Shared.sol";
+contract {name} {{ struct Item {{ uint id; }} enum State {{ Ready }} }}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    cargo_bin_cmd!("solang")
+        .current_dir(tmp.path())
+        .args(["doc", "--target", "solana", "A.sol", "B.sol", "Shared.sol"])
+        .assert()
+        .success();
+
+    let html = std::fs::read_to_string(tmp.path().join("soldoc.html")).unwrap();
+    for heading in [
+        "contract A",
+        "contract B",
+        "A.Item",
+        "B.Item",
+        "A.State",
+        "B.State",
+        "contract Shared",
+        "Shared.Ping",
+    ] {
+        assert_eq!(
+            html.matches(&format!("<h3>{heading}</h3>")).count(),
+            1,
+            "{heading}"
+        );
+    }
+}
+
+#[test]
 fn basic_compilation_from_toml() {
     let mut new_cmd = cargo_bin_cmd!("solang");
     let tmp = TempDir::new_in("tests").unwrap();
