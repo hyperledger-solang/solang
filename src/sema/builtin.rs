@@ -1584,7 +1584,39 @@ pub(super) fn resolve_namespace_call(
     }
 
     for arg in args_iter {
-        resolved_args.push(resolve_encode_arg(arg, context, ns, symtable, diagnostics)?);
+        let arg = resolve_encode_arg(arg, context, ns, symtable, diagnostics)?;
+
+        if ns.target == Target::Soroban && builtin == Builtin::AbiEncodePacked {
+            let ty = arg.ty();
+
+            let hint = match ty.clone().unwrap_user_type(ns) {
+                Type::Bool
+                | Type::Int(_)
+                | Type::Uint(_)
+                | Type::Bytes(_)
+                | Type::Enum(_)
+                | Type::String
+                | Type::DynamicBytes => None,
+                Type::Address(_) | Type::Contract(_) | Type::Struct(_) | Type::Array(..) => {
+                    Some(". Use 'to_xdr' to get its bytes")
+                }
+                _ => Some(""),
+            };
+
+            if let Some(hint) = hint {
+                diagnostics.push(Diagnostic::error(
+                    arg.loc(),
+                    format!(
+                        "type '{}' is not supported by 'abi.encodePacked' on Soroban{hint}",
+                        ty.to_string(ns)
+                    ),
+                ));
+
+                return Err(());
+            }
+        }
+
+        resolved_args.push(arg);
     }
 
     Ok(Expression::Builtin {

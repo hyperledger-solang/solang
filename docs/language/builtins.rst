@@ -287,7 +287,11 @@ bytes will be encoded, not the length. It is not possible to decode packed encod
 
     bytes foo = abi.encodePacked(uint16(0xff00), "ABCD");
 
-On Polkadot, foo will be ``hex"00ff41424344"``. On Ethereum this will be ``hex"ff0041424344"``.
+On Polkadot, foo will be ``hex"00ff41424344"``. On Ethereum and Soroban this will be ``hex"ff0041424344"``.
+
+.. note::
+    On Soroban, the arguments can be ``bool``, integers, enums, ``bytesN``, ``bytes`` and ``string``. For
+    other types, like ``address``, use ``to_xdr()`` to get the bytes: ``abi.encodePacked(to_xdr(owner), amount)``.
 
 abi.encodeCall(function, ...)
 +++++++++++++++++++++++++++++
