@@ -14,13 +14,16 @@ mod subscript;
 mod tests;
 mod variable;
 
-use super::ast::{ArrayLength, Diagnostic, Expression, Mutability, Namespace, RetrieveType, Type};
+use super::ast::{
+    ArrayLength, Builtin, Diagnostic, Expression, Mutability, Namespace, RetrieveType, Type,
+};
 use super::diagnostics::Diagnostics;
 use super::eval::eval_const_rational;
 use super::symtable::{Symtable, VarScope};
 use crate::sema::contracts::is_base;
 use crate::sema::eval::eval_const_number;
 use crate::sema::{symtable::LoopScopes, using::user_defined_operator_binding};
+use crate::Target;
 use num_bigint::{BigInt, Sign};
 use num_rational::BigRational;
 use num_traits::{FromPrimitive, ToPrimitive, Zero};
@@ -93,6 +96,30 @@ impl ExprContext {
 }
 
 impl Expression {
+    /// Is this `array.push()`, the element which is added to an array in contract storage?
+    pub(crate) fn is_new_storage_element(&self) -> bool {
+        matches!(
+            self,
+            Expression::Builtin { kind: Builtin::ArrayPush, args, .. }
+                if args.len() == 1 && args[0].ty().is_contract_storage()
+        )
+    }
+
+    /// Is this `array.push()`, or a field or an element of it? Its value is zero at first.
+    pub(crate) fn is_part_of_new_storage_element(&self, ns: &Namespace) -> bool {
+        match self {
+            Expression::StructMember { expr, .. } => expr.is_part_of_new_storage_element(ns),
+            // pop() clears the mappings in an element on Soroban only
+            Expression::Subscript {
+                array, array_ty, ..
+            } => {
+                (ns.target == Target::Soroban || !array_ty.is_mapping())
+                    && array.is_part_of_new_storage_element(ns)
+            }
+            _ => self.is_new_storage_element(),
+        }
+    }
+
     /// Is this expression 0
     pub(super) fn const_zero(&self, ns: &Namespace) -> bool {
         let mut diagnostics = Diagnostics::default();

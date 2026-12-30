@@ -1695,6 +1695,7 @@ fn destructure(
                     Expression::Variable { .. } => (),
                     _ => match e.ty() {
                         Type::Ref(_) | Type::StorageRef(false, _) => (),
+                        _ if e.is_new_storage_element() => (),
                         _ => {
                             diagnostics.push(Diagnostic::error(
                                 *loc,
