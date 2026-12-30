@@ -1527,8 +1527,10 @@ pub(super) fn resolve_namespace_call(
 
                         expr = expr.cast(&arg.loc(), &ty, true, ns, diagnostics)?;
 
-                        // A string or hex literal should be encoded as a string
-                        if let Expression::BytesLiteral { .. } = &expr {
+                        // A string or hex literal should be encoded as a string. A Soroban address
+                        // literal is a BytesLiteral too, but it is encoded as an address.
+                        if matches!(&expr, Expression::BytesLiteral { ty, .. } if !ty.is_address())
+                        {
                             expr = expr.cast(&arg.loc(), &Type::String, true, ns, diagnostics)?;
                         }
 
@@ -1619,8 +1621,9 @@ fn resolve_encode_arg(
 
     expr = expr.cast(&arg.loc(), ty.deref_any(), true, ns, diagnostics)?;
 
-    // A string or hex literal should be encoded as a string
-    if let Expression::BytesLiteral { .. } = &expr {
+    // A string or hex literal should be encoded as a string. A Soroban address literal is a
+    // BytesLiteral too, but it is encoded as an address.
+    if matches!(&expr, Expression::BytesLiteral { ty, .. } if !ty.is_address()) {
         expr = expr.cast(&arg.loc(), &Type::String, true, ns, diagnostics)?;
     }
 
