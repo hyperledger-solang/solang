@@ -9,6 +9,7 @@ use crate::sema::expression::constructor::circular_reference;
 use crate::sema::expression::function_call::function_type;
 use crate::sema::expression::integers::bigint_to_expression;
 use crate::sema::expression::resolve_expression::expression;
+use crate::sema::expression::variable::variable;
 use crate::sema::expression::{ExprContext, ResolveTo};
 use crate::sema::solana_accounts::BuiltinAccounts;
 use crate::sema::symtable::Symtable;
@@ -64,6 +65,11 @@ pub(super) fn member_access(
         ns,
         diagnostics,
     )? {
+        return Ok(expr);
+    }
+
+    // is it a constant or a function in a file which is imported with a name
+    if let Some(expr) = module_member(loc, e, id, context, ns, symtable, diagnostics, resolve_to)? {
         return Ok(expr);
     }
 
@@ -663,6 +669,90 @@ fn enum_value(
         }
     } else {
         Ok(None)
+    }
+}
+
+/// Resolve a member of a file which is imported with `import "file.sol" as M`. `M.name` is `name` in
+/// that file, and `M.Contract.name` is `Contract.name`.
+fn module_member(
+    loc: &pt::Loc,
+    e: &pt::Expression,
+    id: &pt::Identifier,
+    context: &mut ExprContext,
+    ns: &mut Namespace,
+    symtable: &Symtable,
+    diagnostics: &mut Diagnostics,
+    resolve_to: ResolveTo,
+) -> Result<Option<Expression>, ()> {
+    // The local variables are not visible in the other file
+    let mut symbols = Symtable::default();
+
+    if let Some(file_no) = imported_file(e, context, ns, symtable) {
+        let mut context = ExprContext {
+            file_no,
+            constant: context.constant,
+            lvalue: context.lvalue,
+            ..Default::default()
+        };
+
+        return variable(id, &mut context, ns, &mut symbols, diagnostics, resolve_to).map(Some);
+    }
+
+    if let pt::Expression::MemberAccess(_, module, contract) = e {
+        if let Some(file_no) = imported_file(module, context, ns, symtable) {
+            if ns.resolve_contract(file_no, contract).is_some() {
+                let mut context = ExprContext {
+                    file_no,
+                    contract_no: context.contract_no,
+                    function_no: context.function_no,
+                    constant: context.constant,
+                    lvalue: context.lvalue,
+                    ..Default::default()
+                };
+                let contract = pt::Expression::Variable(contract.clone());
+
+                return member_access(
+                    loc,
+                    &contract,
+                    id,
+                    &mut context,
+                    ns,
+                    &mut symbols,
+                    diagnostics,
+                    resolve_to,
+                )
+                .map(Some);
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+/// If this expression is `M` from `import "file.sol" as M`, return the number of the file. The file
+/// can also be imported by another file, as in `M.N`.
+fn imported_file(
+    expr: &pt::Expression,
+    context: &mut ExprContext,
+    ns: &Namespace,
+    symtable: &Symtable,
+) -> Option<usize> {
+    let symbol = match expr {
+        pt::Expression::Variable(id) if symtable.find(context, &id.name).is_none() => {
+            ns.resolve_var(context.file_no, context.contract_no, id, false)
+        }
+        pt::Expression::MemberAccess(_, module, id) => {
+            let file_no = imported_file(module, context, ns, symtable)?;
+
+            ns.variable_symbols
+                .get(&(file_no, None, id.name.to_owned()))
+        }
+        _ => None,
+    };
+
+    match symbol {
+        Some(Symbol::Import(_, file_no)) => Some(*file_no),
+        _ => None,
     }
 }
 
