@@ -725,10 +725,25 @@ fn statement(
                         res.push(Statement::Delete(*loc, ty.as_ref().clone(), expr));
 
                         Ok(true)
-                    } else {
-                        ns.diagnostics.push(Diagnostic::warning(
+                    } else if let Some(default) = local_variable_default(&expr) {
+                        // `delete x` on a local variable of value type resets it to its
+                        // default value, the same as `x = 0` (or `false`, `address(0)`, ...)
+                        res.push(Statement::Expression(
                             *loc,
-                            "argument to 'delete' should be storage reference".to_string(),
+                            true,
+                            Expression::Assign {
+                                loc: *loc,
+                                ty: expr.ty(),
+                                left: Box::new(expr),
+                                right: Box::new(default),
+                            },
+                        ));
+
+                        Ok(true)
+                    } else {
+                        ns.diagnostics.push(Diagnostic::error(
+                            *loc,
+                            "'delete' is only supported on storage variables and on local variables of value type".to_string(),
                         ));
 
                         Err(())
@@ -888,6 +903,34 @@ fn statement(
             Ok(false)
         }
         pt::Statement::Error(_) => unimplemented!(),
+    }
+}
+
+/// The default value of a local variable of value type, used to lower `delete x` to an
+/// assignment. Returns `None` for anything else.
+fn local_variable_default(expr: &Expression) -> Option<Expression> {
+    let Expression::Variable { loc, ty, .. } = expr else {
+        return None;
+    };
+
+    match ty {
+        Type::Bool => Some(Expression::BoolLiteral {
+            loc: *loc,
+            value: false,
+        }),
+        Type::Int(_) | Type::Uint(_) | Type::Address(_) | Type::Contract(_) | Type::Enum(_) => {
+            Some(Expression::NumberLiteral {
+                loc: *loc,
+                ty: ty.clone(),
+                value: 0.into(),
+            })
+        }
+        Type::Bytes(n) => Some(Expression::BytesLiteral {
+            loc: *loc,
+            ty: ty.clone(),
+            value: vec![0; *n as usize],
+        }),
+        _ => None,
     }
 }
 
