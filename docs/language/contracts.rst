@@ -219,6 +219,10 @@ function.
 If there are multiple base contracts which the define the same function, the function of the first base
 contract is called.
 
+The state variables of a base contract can also be used with the name of the contract which declares them, for
+example ``Base.count``. This is useful if there is a parameter or a local variable with the same name. The name of the
+contract itself can be used in the same way. This is not possible if the variable is ``private``.
+
 .. include:: ../examples/contract_multiple_inheritance.sol
   :code: solidity
 
