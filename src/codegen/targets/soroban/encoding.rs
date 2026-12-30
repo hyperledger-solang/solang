@@ -1990,7 +1990,7 @@ fn extract_tag(arg: Expression) -> Expression {
 }
 
 /// Build a Soroban `Symbol` `Val` from a string (an event name, struct field
-/// key, …) via `symbol_new_from_linear_memory`. The name must be a valid symbol
+/// key, …), see `encode_as_symbol`. The name must be a valid symbol
 /// (`[a-zA-Z0-9_]`, ≤ 32 chars), which Solidity identifiers satisfy.
 pub(crate) fn soroban_symbol(
     name: &str,
@@ -2572,7 +2572,7 @@ fn decode_context(
             cond: Expression::Equal {
                 loc,
                 left: Box::new(tag),
-                right: Box::new(small_symbol("Contract")),
+                right: Box::new(small_symbol(b"Contract").unwrap()),
             },
             true_block: contract_block,
             false_block: create_block,
@@ -2650,22 +2650,28 @@ fn decode_context(
     }
 }
 
-/// A symbol of at most 9 characters, which the host always passes inline as a `SymbolSmall`.
-fn small_symbol(name: &str) -> Expression {
-    let body = name.bytes().fold(0u64, |acc, c| {
+/// The `SymbolSmall` for `name`. This is `None` if `name` is longer than 9 characters or has a
+/// character that is not allowed in a symbol.
+fn small_symbol(name: &[u8]) -> Option<Expression> {
+    if name.len() > 9 {
+        return None;
+    }
+    let mut body = 0u64;
+    for c in name {
         let code = match c {
             b'_' => 1,
             b'0'..=b'9' => 2 + (c - b'0'),
             b'A'..=b'Z' => 12 + (c - b'A'),
-            _ => 38 + (c - b'a'),
+            b'a'..=b'z' => 38 + (c - b'a'),
+            _ => return None,
         };
-        (acc << 6) | code as u64
-    });
-    Expression::NumberLiteral {
+        body = (body << 6) | code as u64;
+    }
+    Some(Expression::NumberLiteral {
         loc: Loc::Codegen,
         ty: Type::Uint(64),
         value: BigInt::from((body << 8) | tags::SYMBOL_SML),
-    }
+    })
 }
 
 /// Copies the characters of a symbol into a `string`. The XDR of a symbol is the type (4 bytes),
@@ -2826,6 +2832,20 @@ pub(crate) fn encode_as_symbol(
     ns: &Namespace,
 ) -> Expression {
     let loc = item.loc();
+
+    // A short name has to be a `SymbolSmall`. `symbol_new_from_linear_memory` returns a
+    // `SymbolObject` for any length, and when the host matches a call with an authorization entry,
+    // a `SymbolObject` is not equal to the `SymbolSmall` with the same characters.
+    if let Expression::BytesLiteral { value, .. }
+    | Expression::AllocDynamicBytes {
+        initializer: Some(value),
+        ..
+    } = &item
+    {
+        if let Some(symbol) = small_symbol(value) {
+            return symbol;
+        }
+    }
 
     let (ptr_u32val, len_u32val) = match &item {
         Expression::BytesLiteral { value, .. } => {
