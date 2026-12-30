@@ -93,3 +93,4 @@ mod ttl;
 mod udvt;
 mod unchecked_sdiv_min_neg1;
 mod unsupported_parameters;
+mod using_renamed;

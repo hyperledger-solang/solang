@@ -293,8 +293,16 @@ pub(crate) fn using_decl(
                         None
                     };
 
+                    let name = using_function
+                        .path
+                        .identifiers
+                        .last()
+                        .map(|id| id.name.clone())
+                        .unwrap_or_else(|| func.id.name.clone());
+
                     res.push(UsingFunction {
                         loc: using_function.loc,
+                        name,
                         function_no: func_no,
                         oper,
                     });
@@ -371,29 +379,29 @@ fn possible_functions(
             }
         })
         .flat_map(|using| {
-            let iterator: Box<dyn Iterator<Item = _>> = match &using.list {
+            let iterator: Box<dyn Iterator<Item = usize>> = match &using.list {
                 UsingList::Library(library_no) => {
-                    Box::new(ns.contracts[*library_no].functions.iter())
+                    Box::new(ns.contracts[*library_no].functions.iter().copied().filter(
+                        |func_no| {
+                            let func = &ns.functions[*func_no];
+                            func.id.name == function_name && func.ty == pt::FunctionTy::Function
+                        },
+                    ))
                 }
-                UsingList::Functions(functions) => {
-                    Box::new(functions.iter().filter_map(move |using| {
-                        if using.oper.is_none() {
-                            Some(&using.function_no)
-                        } else {
-                            None
-                        }
-                    }))
-                }
+                UsingList::Functions(functions) => Box::new(functions.iter().filter_map(|using| {
+                    if using.oper.is_none()
+                        && using.name == function_name
+                        && ns.functions[using.function_no].ty == pt::FunctionTy::Function
+                    {
+                        Some(using.function_no)
+                    } else {
+                        None
+                    }
+                })),
             };
 
             iterator
         })
-        .filter(|func_no| {
-            let func = &ns.functions[**func_no];
-
-            func.id.name == function_name && func.ty == pt::FunctionTy::Function
-        })
-        .cloned()
         .collect()
 }
 
@@ -449,9 +457,6 @@ pub(super) fn try_resolve_using_call(
 
     for function_no in functions {
         let libfunc = &ns.functions[function_no];
-        if libfunc.id.name != func.name || libfunc.ty != pt::FunctionTy::Function {
-            continue;
-        }
 
         name_matches += 1;
 
