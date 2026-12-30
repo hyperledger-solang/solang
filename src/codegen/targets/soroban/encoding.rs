@@ -166,6 +166,20 @@ pub fn soroban_decode(
                 },
             ],
         };
+        // Read the Val now. The next external call replaces the return data, and the decoded
+        // expression can be evaluated after it, e.g. in `a.f() + b.f()`.
+        // An address stays a host handle, but it needs its type to be compared and encoded as an
+        // address.
+        let val_ty = match ty {
+            Type::UserType(n) => &ns.user_types[*n].ty,
+            _ => ty,
+        };
+        let val_ty = if val_ty.is_address() {
+            val_ty.clone()
+        } else {
+            Type::Uint(64)
+        };
+        let loaded_val = save_in_temp(loaded_val, val_ty, cfg, vartab);
         let decoded_val = soroban_decode_arg(loaded_val, cfg, vartab, ns, Some(ty.clone()));
         returns.push(decoded_val);
     }

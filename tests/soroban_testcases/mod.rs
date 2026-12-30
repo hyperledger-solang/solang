@@ -21,6 +21,7 @@ mod composite_bytes;
 mod constructor;
 mod contract_name_length;
 mod contract_types;
+mod cross_call_results;
 mod cross_contract_calls;
 mod custom_errors;
 mod dynarray_elemops_bool;
