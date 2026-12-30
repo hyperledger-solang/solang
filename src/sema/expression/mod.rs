@@ -103,6 +103,26 @@ impl Expression {
         }
     }
 
+    /// If this is `bytes(s)` and `s` is a string in contract storage, return `s`. The value of this
+    /// expression is a copy of the string in memory.
+    pub(crate) fn bytes_of_storage_string(&self) -> Option<&Expression> {
+        match self {
+            Expression::Cast {
+                to: Type::DynamicBytes,
+                expr,
+                ..
+            } => match expr.as_ref() {
+                Expression::StorageLoad {
+                    ty: Type::String,
+                    expr,
+                    ..
+                } => Some(expr),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Return the type for this expression.
     pub fn tys(&self) -> Vec<Type> {
         match self {

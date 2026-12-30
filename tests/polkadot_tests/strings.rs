@@ -583,6 +583,53 @@ fn bytes_memory_subscript() {
     assert_eq!(runtime.output(), Ret(vec!(0xde, 0xad, 0x35, 0xfe)).encode());
 }
 
+/// `bytes(s)[i] = value`, `bytes(s).push()` and `bytes(s).pop()` change the string in storage
+#[test]
+fn string_storage_as_bytes() {
+    let mut runtime = build_solidity(
+        r#"
+        contract foo {
+            string bar = "hello";
+            string[] list;
+
+            function change() public returns (string) {
+                bytes(bar)[0] = 0x4a;
+                bytes(bar)[4] = 0x79;
+                return bar;
+            }
+
+            function push_pop() public returns (string) {
+                bar = "abcd";
+                bytes(bar).push(0x65);
+                bytes(bar).pop();
+                bytes(bar).pop();
+                bytes(bar).push(0x66);
+                return bar;
+            }
+
+            function element() public returns (string) {
+                list.push("one");
+                list.push("two");
+                uint32 i = 1;
+                bytes(list[i++])[0] = 0x54;
+                assert(i == 2);
+                return list[1];
+            }
+        }"#,
+    );
+
+    runtime.constructor(0, Vec::new());
+
+    for (function, expected) in [
+        ("change", "Jelly"),
+        ("push_pop", "abcf"),
+        ("element", "Two"),
+    ] {
+        runtime.function(function, Vec::new());
+        assert_eq!(runtime.output(), expected.encode(), "{function}()");
+    }
+}
+
 #[test]
 fn string_escape() {
     let mut runtime = build_solidity(

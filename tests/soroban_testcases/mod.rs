@@ -74,6 +74,7 @@ mod storage;
 mod storage_array;
 mod storage_array_batch;
 mod storage_composite_incdec;
+mod storage_string_as_bytes;
 mod string_bytes_conversion;
 mod strings;
 mod struct_abi_member_count;

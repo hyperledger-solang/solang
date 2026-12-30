@@ -1336,6 +1336,41 @@ pub fn expression(
             // Target gets to rewrite the Load (Soroban decodes handles; others return as-is).
             target.lower_load(load, cfg, vartab, ns)
         }
+        // `bytes(s).push()` and `bytes(s).pop()`, where `s` is a string in contract storage
+        ast::Expression::Builtin {
+            loc,
+            tys,
+            kind: kind @ (ast::Builtin::ArrayPush | ast::Builtin::ArrayPop),
+            args,
+        } if args[0].bytes_of_storage_string().is_some() => {
+            let string = args[0].bytes_of_storage_string().unwrap();
+
+            // The value can change the string, so it must be evaluated first
+            let value = args
+                .get(1)
+                .map(|value| evaluate_once(value, cfg, contract_no, func, ns, vartab, opt, target));
+
+            change_storage_string(
+                string,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+                |bytes, cfg, vartab| {
+                    let expr = ast::Expression::Builtin {
+                        loc: *loc,
+                        tys: tys.clone(),
+                        kind: *kind,
+                        args: std::iter::once(bytes).chain(value).collect(),
+                    };
+
+                    expression(&expr, cfg, contract_no, func, ns, vartab, opt, target)
+                },
+            )
+        }
         // for some built-ins, we have to inline special case code
         ast::Expression::Builtin {
             kind: ast::Builtin::UserTypeWrap,
@@ -1733,6 +1768,188 @@ pub fn expression(
         ast::Expression::TypeOperator { .. } | ast::Expression::List { .. } => {
             unreachable!("List and Type Operator shall not appear in the CFG")
         }
+    }
+}
+
+/// Change a string in contract storage as `bytes`. The string is loaded to memory, `change` gets
+/// these bytes, and then the string is stored again.
+fn change_storage_string(
+    string: &ast::Expression,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+    change: impl FnOnce(ast::Expression, &mut ControlFlowGraph, &mut Vartable) -> Expression,
+) -> Expression {
+    let loc = string.loc();
+    // This is used twice, to load and to store the string
+    let string = evaluate_storage_once(string, cfg, contract_no, func, ns, vartab, opt, target);
+
+    let copy = evaluate_once(
+        &ast::Expression::StorageLoad {
+            loc,
+            ty: Type::String,
+            expr: Box::new(string.clone()),
+        },
+        cfg,
+        contract_no,
+        func,
+        ns,
+        vartab,
+        opt,
+        target,
+    );
+    let bytes = ast::Expression::Cast {
+        loc,
+        to: Type::DynamicBytes,
+        expr: Box::new(copy.clone()),
+    };
+
+    let res = change(bytes, cfg, vartab);
+
+    let value = expression(&copy, cfg, contract_no, func, ns, vartab, opt, target);
+
+    if ns.target == Target::Soroban
+        && soroban_storage_assign(
+            &string,
+            value.clone(),
+            cfg,
+            contract_no,
+            func,
+            ns,
+            vartab,
+            opt,
+            target,
+        )
+        .is_some()
+    {
+        return res;
+    }
+
+    let storage = expression(&string, cfg, contract_no, func, ns, vartab, opt, target);
+    let value = target.prepare_storage_value(value, &storage, cfg, vartab, ns);
+
+    cfg.add(
+        vartab,
+        Instr::SetStorage {
+            ty: Type::String,
+            value,
+            storage,
+            storage_type: storage_type(&string, ns),
+        },
+    );
+
+    res
+}
+
+/// Evaluate an expression, and return an expression for its value which has no side effects
+fn evaluate_once(
+    expr: &ast::Expression,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> ast::Expression {
+    if matches!(
+        expr,
+        ast::Expression::NumberLiteral { .. }
+            | ast::Expression::BoolLiteral { .. }
+            | ast::Expression::BytesLiteral { .. }
+    ) {
+        return expr.clone();
+    }
+
+    let ty = expr.ty();
+    let value = expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
+    let var_no = vartab.temp_anonymous(&ty);
+
+    cfg.add(
+        vartab,
+        Instr::Set {
+            loc: expr.loc(),
+            res: var_no,
+            expr: value,
+        },
+    );
+
+    ast::Expression::Variable {
+        loc: expr.loc(),
+        ty,
+        var_no,
+    }
+}
+
+/// Like `evaluate_once()`, for a reference to contract storage: evaluate the indices, but keep the path
+fn evaluate_storage_once(
+    expr: &ast::Expression,
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> ast::Expression {
+    match expr {
+        ast::Expression::StorageVariable { .. } => expr.clone(),
+        ast::Expression::StructMember {
+            loc,
+            ty,
+            expr: base,
+            field,
+        } => ast::Expression::StructMember {
+            loc: *loc,
+            ty: ty.clone(),
+            expr: Box::new(evaluate_storage_once(
+                base,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            )),
+            field: *field,
+        },
+        ast::Expression::Subscript {
+            loc,
+            ty,
+            array_ty,
+            array,
+            index,
+        } => ast::Expression::Subscript {
+            loc: *loc,
+            ty: ty.clone(),
+            array_ty: array_ty.clone(),
+            array: Box::new(evaluate_storage_once(
+                array,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            )),
+            index: Box::new(evaluate_once(
+                index,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            )),
+        },
+        _ => evaluate_once(expr, cfg, contract_no, func, ns, vartab, opt, target),
     }
 }
 
@@ -3254,6 +3471,50 @@ pub fn assign_single(
     target: &dyn TargetCodegen,
 ) -> Expression {
     match left {
+        // `bytes(s)[i] = value`, where `s` is a string in contract storage
+        ast::Expression::Subscript {
+            loc,
+            ty,
+            array_ty,
+            array,
+            index,
+        } if array.bytes_of_storage_string().is_some() => {
+            let string = array.bytes_of_storage_string().unwrap();
+            // The index can change the string, so it must be evaluated first
+            let index = evaluate_once(index, cfg, contract_no, func, ns, vartab, opt, target);
+
+            change_storage_string(
+                string,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+                |bytes, cfg, vartab| {
+                    let left = ast::Expression::Subscript {
+                        loc: *loc,
+                        ty: ty.clone(),
+                        array_ty: array_ty.clone(),
+                        array: Box::new(bytes),
+                        index: Box::new(index),
+                    };
+
+                    assign_single(
+                        &left,
+                        cfg_right,
+                        cfg,
+                        contract_no,
+                        func,
+                        ns,
+                        vartab,
+                        opt,
+                        target,
+                    )
+                },
+            )
+        }
         ast::Expression::Variable { loc, ty, var_no } => {
             cfg.add(
                 vartab,

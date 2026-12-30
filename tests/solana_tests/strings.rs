@@ -45,6 +45,61 @@ fn storage_string_length() {
     );
 }
 
+/// `bytes(s)[i] = value`, `bytes(s).push()` and `bytes(s).pop()` change the string in storage
+#[test]
+fn storage_string_as_bytes() {
+    let mut vm = build_solidity(
+        r#"
+        contract foo {
+            string bar = "hello";
+            string[] list;
+
+            function change() public returns (string) {
+                bytes(bar)[0] = 0x4a;
+                bytes(bar)[4] = 0x79;
+                return bar;
+            }
+
+            function push_pop() public returns (string) {
+                bar = "abcd";
+                bytes(bar).push(0x65);
+                bytes(bar).pop();
+                bytes(bar).pop();
+                bytes(bar).push(0x66);
+                return bar;
+            }
+
+            function element() public returns (string) {
+                list.push("one");
+                list.push("two");
+                uint32 i = 1;
+                bytes(list[i++])[0] = 0x54;
+                assert(i == 2);
+                return list[1];
+            }
+        }"#,
+    );
+
+    let data_account = vm.initialize_data_account();
+    vm.function("new")
+        .accounts(vec![("dataAccount", data_account)])
+        .call();
+
+    for (function, expected) in [
+        ("change", "Jelly"),
+        ("push_pop", "abcf"),
+        ("element", "Two"),
+    ] {
+        let returns = vm
+            .function(function)
+            .accounts(vec![("dataAccount", data_account)])
+            .call()
+            .unwrap();
+
+        assert_eq!(returns, BorshToken::String(expected.to_string()));
+    }
+}
+
 #[test]
 fn load_string_vector() {
     let mut vm = build_solidity(
