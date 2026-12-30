@@ -8,6 +8,7 @@ use solang_parser::pt;
 use solang_parser::pt::CodeLocation;
 
 use crate::sema::expression::resolve_expression::expression;
+use crate::Target;
 use std::iter::Peekable;
 use std::slice::Iter;
 use std::str::CharIndices;
@@ -110,6 +111,20 @@ pub fn string_format(
                         arg.loc(),
                         String::from(
                             "argument must be a bool, enum, address, contract, string, or bytes, int, uint",
+                        ),
+                    ));
+                    return Err(());
+                }
+
+                // An address is an opaque host object on Soroban, so there are no bytes to print
+                if ns.target == Target::Soroban
+                    && matches!(arg_ty, Type::Address(_) | Type::Contract(_))
+                {
+                    diagnostics.push(Diagnostic::error(
+                        arg.loc(),
+                        format!(
+                            "formatting a value of type '{}' is not supported on Soroban",
+                            arg_ty.to_string(ns)
                         ),
                     ));
                     return Err(());
