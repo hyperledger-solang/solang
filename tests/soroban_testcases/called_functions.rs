@@ -145,3 +145,40 @@ fn base_constructor_arguments() {
 
     assert_eq!(<(u32, u32)>::from_val(&runtime.env, &res), (15, 8));
 }
+
+/// The name of a function without a call has no effect, also if the function is in another contract
+#[test]
+fn name_without_call() {
+    let runtime = build_solidity(
+        r#"contract Counter {
+            uint32 count;
+
+            function run() public returns (uint32) {
+                Other.first;
+                Numbers.second;
+                run;
+                count += 1;
+                return count;
+            }
+        }
+
+        abstract contract Other {
+            function first(uint32 value) public pure returns (uint32) {
+                return value + 1;
+            }
+        }
+
+        library Numbers {
+            function second(uint32 value) internal pure returns (uint32) {
+                return value + 2;
+            }
+        }"#,
+        |_| {},
+    );
+
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+
+    let res = runtime.invoke_contract(addr, "run", vec![]);
+    assert_eq!(u32::from_val(env, &res), 1);
+}
