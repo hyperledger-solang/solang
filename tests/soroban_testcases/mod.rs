@@ -60,6 +60,7 @@ mod mappings_incdec;
 mod mappings_length;
 mod mappings_push_pop;
 mod math;
+mod memory_struct_copy;
 mod modifiers;
 mod multiple_returns;
 mod mutability;
