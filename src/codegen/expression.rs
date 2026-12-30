@@ -10,6 +10,7 @@ use super::{
     vartable::Vartable,
 };
 use crate::codegen::array_boundary::handle_array_assign;
+use crate::codegen::array_conversion::{convert_array, is_array_conversion};
 use crate::codegen::constructor::call_constructor;
 use crate::codegen::interface::TargetCodegen;
 use crate::codegen::targets::polkadot::return_code as polkadot;
@@ -1236,6 +1237,11 @@ pub fn expression(
             // a temporary to replace multiple casts from address to Contract, which have no
             // real purpose.
             expression(expr, cfg, contract_no, func, ns, vartab, opt, target)
+        }
+        ast::Expression::Cast { loc, to, expr } if is_array_conversion(expr, to) => {
+            let from = expr.ty();
+            let array = expression(expr, cfg, contract_no, func, ns, vartab, opt, target);
+            convert_array(loc, array, from.deref_any(), to, cfg, vartab, ns)
         }
         ast::Expression::Cast { loc, to, expr }
             if matches!(to, Type::Array(..))

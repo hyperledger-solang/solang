@@ -109,7 +109,7 @@ pub(super) fn assign_single(
                 loc: *loc,
                 ty: ty.clone(),
                 left: Box::new(var.clone()),
-                right: Box::new(val.cast(&right.loc(), ty, true, ns, diagnostics)?),
+                right: Box::new(val.cast_to_storage(&right.loc(), ty, ns, diagnostics)?),
             })
         }
         Expression::Variable { ty: var_ty, .. } => Ok(Expression::Assign {
@@ -155,7 +155,7 @@ pub(super) fn assign_single(
                     loc: *loc,
                     ty: *r_ty.clone(),
                     left: Box::new(var),
-                    right: Box::new(val.cast(&right.loc(), r_ty, true, ns, diagnostics)?),
+                    right: Box::new(val.cast_to_storage(&right.loc(), r_ty, ns, diagnostics)?),
                 })
             }
             _ => {

@@ -847,7 +847,7 @@ pub fn resolve_initializers(
             &mut diagnostics,
             ResolveTo::Type(&ty),
         ) {
-            if let Ok(res) = res.cast(&initializer.loc(), &ty, true, ns, &mut diagnostics) {
+            if let Ok(res) = res.cast_to_storage(&initializer.loc(), &ty, ns, &mut diagnostics) {
                 res.check_constant_overflow(&mut diagnostics);
                 ns.contracts[*contract_no].variables[*var_no].initializer = Some(res);
             }

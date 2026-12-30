@@ -334,6 +334,14 @@ that support storage references (see below).
 Depending on the array element, ``pop()`` can be costly. It has to first copy the element to
 memory, and then clear storage.
 
+If an array is assigned to a variable in storage, all of its elements are copied. For this reason, the
+types do not have to be the same: the elements in storage can have a longer type, if this conversion can
+be done implicitly. The variable can have a dynamic length, or a longer fixed length. In that case,
+the other elements are set to 0.
+
+.. include:: ../examples/array_type_storage_conversion.sol
+  :code: solidity
+
 String
 ______
 

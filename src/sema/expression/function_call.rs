@@ -902,10 +902,9 @@ fn try_storage_reference(
                                 ResolveTo::Type(&elem_ty),
                             )?;
 
-                            builtin_args.push(expr.cast(
+                            builtin_args.push(expr.cast_to_storage(
                                 &args[0].loc(),
                                 &elem_ty,
-                                true,
                                 ns,
                                 diagnostics,
                             )?);
