@@ -296,6 +296,67 @@ impl Namespace {
         true
     }
 
+    /// Add a symbol of another file to this file, with the name `id`. Functions and events can be
+    /// overloaded, and the overloads can be in several files.
+    pub(super) fn import_symbol(
+        &mut self,
+        file_no: usize,
+        contract_no: Option<usize>,
+        id: &pt::Identifier,
+        symbol: Symbol,
+    ) {
+        let key = (file_no, contract_no, id.name.to_owned());
+
+        let existing = if matches!(symbol, Symbol::Function(_)) {
+            self.function_symbols.get_mut(&key)
+        } else {
+            self.variable_symbols.get_mut(&key)
+        };
+
+        match (existing, symbol) {
+            (Some(Symbol::Function(functions)), Symbol::Function(imported)) => {
+                for (loc, func_no) in imported {
+                    if functions.iter().any(|(_, no)| *no == func_no) {
+                        continue;
+                    }
+
+                    // The functions can have different names, if they are imported with a new name
+                    let parameters = |func_no: usize| {
+                        let signature = &self.functions[func_no].signature;
+
+                        &signature[signature.find('(').unwrap()..]
+                    };
+
+                    if let Some((prev_loc, _)) = functions
+                        .iter()
+                        .find(|(_, no)| parameters(*no) == parameters(func_no))
+                    {
+                        self.diagnostics.push(Diagnostic::error_with_note(
+                            id.loc,
+                            "overloaded function with this signature already exist".to_string(),
+                            *prev_loc,
+                            "location of previous definition".to_string(),
+                        ));
+                    } else {
+                        functions.push((loc, func_no));
+                    }
+                }
+            }
+            (Some(Symbol::Event(events)), Symbol::Event(imported)) => {
+                for (loc, event_no) in imported {
+                    if !events.iter().any(|(_, no)| *no == event_no) {
+                        events.push((loc, event_no));
+                    }
+                }
+            }
+            // The same symbol can be imported more than once
+            (Some(existing), symbol) if *existing == symbol => (),
+            (_, symbol) => {
+                self.add_symbol(file_no, contract_no, id, symbol);
+            }
+        }
+    }
+
     /// Resolve enum by name
     pub fn resolve_enum(
         &self,
