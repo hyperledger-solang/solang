@@ -100,6 +100,10 @@ impl StorageSlot for PolkadotTarget {
 
         match ty {
             Type::Ref(ty) => self.storage_load_slot(bin, ty, slot, slot_ptr, function),
+            // a user-defined value type is stored like the type it wraps
+            Type::UserType(no) => {
+                self.storage_load_slot(bin, &bin.ns.user_types[*no].ty, slot, slot_ptr, function)
+            }
             Type::Array(elem_ty, dim) => {
                 if let Some(ArrayLength::Fixed(d)) = dim.last() {
                     let llvm_ty = bin.llvm_type(ty.deref_any());
