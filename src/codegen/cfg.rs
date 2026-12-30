@@ -1497,7 +1497,20 @@ pub(crate) fn generate_cfg(
         return;
     }
 
-    let mut cfg = function_cfg(contract_no, function_no, ns, opt, target);
+    // The modifiers of a constructor run after the constructors of the bases, just before the body
+    let split_constructor = function_no.is_some_and(|func_no| {
+        let func = &ns.functions[func_no];
+
+        func.ty == pt::FunctionTy::Constructor && !func.modifiers.is_empty()
+    });
+
+    let part = if split_constructor {
+        FunctionPart::ConstructorBody
+    } else {
+        FunctionPart::Whole
+    };
+
+    let mut cfg = function_cfg(contract_no, function_no, part, ns, opt, target);
     let ast_fn = function_no
         .map(ASTFunction::SolidityFunction)
         .unwrap_or(ASTFunction::None);
@@ -1507,8 +1520,11 @@ pub(crate) fn generate_cfg(
         let func = &ns.functions[func_no];
         // if the function has any modifiers, generate the modifier chain
         if !func.modifiers.is_empty() {
-            // only function can have modifiers
-            assert_eq!(func.ty, pt::FunctionTy::Function);
+            // only functions and constructors can have modifiers
+            assert!(matches!(
+                func.ty,
+                pt::FunctionTy::Function | pt::FunctionTy::Constructor
+            ));
             let public = cfg.public;
             let nonpayable = cfg.nonpayable;
 
@@ -1531,10 +1547,28 @@ pub(crate) fn generate_cfg(
                 optimize_and_check_cfg(&mut cfg, ns, ast_fn, opt);
             }
 
-            cfg.public = public;
-            cfg.nonpayable = nonpayable;
-            cfg.selector = ns.functions[func_no].selector(ns, &contract_no);
-            cfg.modifier = Some(func_no);
+            if split_constructor {
+                let modifier_cfg_no = all_cfgs.len();
+
+                all_cfgs.push(cfg);
+
+                cfg = function_cfg(
+                    contract_no,
+                    function_no,
+                    FunctionPart::BaseConstructors {
+                        cfg_no: modifier_cfg_no,
+                    },
+                    ns,
+                    opt,
+                    target,
+                );
+                optimize_and_check_cfg(&mut cfg, ns, ast_fn, opt);
+            } else {
+                cfg.public = public;
+                cfg.nonpayable = nonpayable;
+                cfg.selector = ns.functions[func_no].selector(ns, &contract_no);
+                cfg.modifier = Some(func_no);
+            }
         }
     }
 
@@ -1605,11 +1639,25 @@ pub fn optimize_and_check_cfg(
     }
 }
 
+/// Which part of a function `function_cfg()` generates. All functions have a single part, except for
+/// constructors with modifiers.
+#[derive(PartialEq, Eq)]
+enum FunctionPart {
+    Whole,
+    /// The calls to the constructors of the bases, and then a call to the cfg of the first modifier
+    BaseConstructors {
+        cfg_no: usize,
+    },
+    /// The body of the constructor, which is called from the last modifier
+    ConstructorBody,
+}
+
 /// Generate the CFG for a function. If function_no is None, generate the implicit default
 /// constructor
 fn function_cfg(
     contract_no: usize,
     function_no: Option<usize>,
+    part: FunctionPart,
     ns: &mut Namespace,
     opt: &Options,
     target: &dyn TargetCodegen,
@@ -1670,6 +1718,13 @@ fn function_cfg(
     cfg.ty = func.ty;
     cfg.nonpayable = !func.is_payable();
 
+    if part == FunctionPart::ConstructorBody {
+        // this can only be called from a modifier, it is not something that can be deployed
+        cfg.name.push_str("::body");
+        cfg.ty = pt::FunctionTy::Function;
+        cfg.public = false;
+    }
+
     // populate the argument variables
     populate_arguments(func, &mut cfg, &mut vartab);
 
@@ -1679,7 +1734,10 @@ fn function_cfg(
     // level constructor. This is done because the arguments to base constructor are only
     // known the top level constructor, since the arguments can be specified elsewhere
     // on a constructor for a superior class
-    if func.ty == pt::FunctionTy::Constructor && func.contract_no == Some(contract_no) {
+    if func.ty == pt::FunctionTy::Constructor
+        && func.contract_no == Some(contract_no)
+        && part != FunctionPart::ConstructorBody
+    {
         let mut all_base_args = BTreeMap::new();
         let mut diagnostics = Diagnostics::default();
 
@@ -1803,8 +1861,47 @@ fn function_cfg(
         }
     }
 
+    if let FunctionPart::BaseConstructors { cfg_no } = part {
+        // The arguments of the bases can modify the parameters, so pass on the variables
+        let args = func
+            .params
+            .iter()
+            .zip(&func.symtable.arguments)
+            .enumerate()
+            .map(|(arg_no, (param, var_no))| match var_no {
+                Some(var_no) => Expression::Variable {
+                    loc: param.loc,
+                    ty: param.ty.clone(),
+                    var_no: *var_no,
+                },
+                None => Expression::FunctionArg {
+                    loc: param.loc,
+                    ty: param.ty.clone(),
+                    arg_no,
+                },
+            })
+            .collect();
+
+        cfg.add(
+            &mut vartab,
+            Instr::Call {
+                res: Vec::new(),
+                return_tys: Vec::new(),
+                call: InternalCallTy::Static { cfg_no },
+                args,
+            },
+        );
+        cfg.add(&mut vartab, Instr::Return { value: Vec::new() });
+
+        vartab.finalize(ns, &mut cfg);
+
+        return cfg;
+    }
+
     // named returns should be populated
-    populate_named_returns(func, ns, &mut cfg, &mut vartab);
+    let passed_returns = returns_used_by_modifiers(func, func.modifiers.len(), ns);
+
+    populate_returns(func, &passed_returns, ns, &mut cfg, &mut vartab);
 
     for stmt in &func.body {
         statement(
@@ -1904,6 +2001,77 @@ pub(crate) fn populate_named_returns<T: FunctionAttributes>(
     }
 }
 
+/// The arguments of a modifier can use the named return values of the function, and can even change
+/// them: `function f() mod(r = 1) returns (int r)`. In that case, each modifier passes the values on
+/// to the next one and finally to the function, after its parameters. This gives the indices of the
+/// return values which are passed on after the first `modifiers` modifiers. It is empty if those do
+/// not use the return values.
+fn returns_used_by_modifiers(func: &ast::Function, modifiers: usize, ns: &Namespace) -> Vec<usize> {
+    let mut used = HashSet::new();
+
+    for modifier in &func.modifiers[..modifiers] {
+        modifier.recurse(&mut used, |expr, used| {
+            if let ast::Expression::Variable { var_no, .. } = expr {
+                used.insert(*var_no);
+            }
+            true
+        });
+    }
+
+    let returns = &func.symtable.returns;
+
+    if !returns.iter().any(|var_no| used.contains(var_no)) {
+        return Vec::new();
+    }
+
+    (0..returns.len())
+        .filter(|i| {
+            // a storage reference has no value until it is assigned
+            func.returns[*i].id.is_some()
+                && (used.contains(&returns[*i]) || func.returns[*i].ty.default(ns).is_some())
+        })
+        .collect()
+}
+
+/// Populate the named returns, either with their default or with the values passed by a modifier, see
+/// `returns_used_by_modifiers()`
+fn populate_returns(
+    func: &ast::Function,
+    passed_returns: &[usize],
+    ns: &Namespace,
+    cfg: &mut ControlFlowGraph,
+    vartab: &mut Vartable,
+) {
+    if passed_returns.is_empty() {
+        populate_named_returns(func, ns, cfg, vartab);
+
+        return;
+    }
+
+    let mut params = (*cfg.params).clone();
+
+    for i in passed_returns {
+        let ret = &func.returns[*i];
+
+        cfg.add(
+            vartab,
+            Instr::Set {
+                loc: ret.loc,
+                res: func.symtable.returns[*i],
+                expr: Expression::FunctionArg {
+                    loc: ret.loc,
+                    ty: ret.ty.clone(),
+                    arg_no: params.len(),
+                },
+            },
+        );
+
+        params.push(ret.clone());
+    }
+
+    cfg.params = Arc::new(params);
+}
+
 /// Generate the CFG for a modifier on a function
 fn generate_modifier_dispatch(
     contract_no: usize,
@@ -1958,6 +2126,46 @@ fn generate_modifier_dispatch(
         }
     }
 
+    // the arguments of the modifier can use the named return values of the function
+    let passed_returns = returns_used_by_modifiers(func, chain_no, ns);
+
+    populate_returns(func, &passed_returns, ns, &mut cfg, &mut vartab);
+
+    // modifiers do not have return values in their syntax, but the return values from the function
+    // need to be passed on. So, we need to create some var
+    let used_returns = returns_used_by_modifiers(func, chain_no + 1, ns);
+    let mut res = func.symtable.returns.clone();
+
+    if !used_returns.is_empty() {
+        // The arguments of the modifier may change the values which are passed on. This does not
+        // change what is returned, since the modifier can have no placeholder or more than one.
+        for (i, ret) in func.returns.iter().enumerate() {
+            let default = ret.ty.default(ns);
+            let expr = if ret.id.is_some() && (default.is_some() || passed_returns.contains(&i)) {
+                Some(Expression::Variable {
+                    loc: ret.loc,
+                    ty: ret.ty.clone(),
+                    var_no: func.symtable.returns[i],
+                })
+            } else {
+                default
+            };
+
+            res[i] = vartab.temp_anonymous(&ret.ty);
+
+            if let Some(expr) = expr {
+                cfg.add(
+                    &mut vartab,
+                    Instr::Set {
+                        loc: ret.loc,
+                        res: res[i],
+                        expr,
+                    },
+                );
+            }
+        }
+    }
+
     // now set the modifier args
     for (i, arg) in modifier.symtable.arguments.iter().enumerate() {
         if let Some(pos) = arg {
@@ -1982,25 +2190,23 @@ fn generate_modifier_dispatch(
         }
     }
 
-    // modifiers do not have return values in their syntax, but the return values from the function
-    // need to be passed on. So, we need to create some var
-    let mut value = Vec::new();
-    let mut return_tys = Vec::new();
-
-    for (i, arg) in func.returns.iter().enumerate() {
-        value.push(Expression::Variable {
+    let value = func
+        .returns
+        .iter()
+        .zip(&res)
+        .map(|(arg, var_no)| Expression::Variable {
             loc: arg.loc,
             ty: arg.ty.clone(),
-            var_no: func.symtable.returns[i],
-        });
-        return_tys.push(arg.ty.clone());
-    }
+            var_no: *var_no,
+        })
+        .collect();
+    let return_tys = func.returns.iter().map(|arg| arg.ty.clone()).collect();
 
     let return_instr = Instr::Return { value };
 
     // create the instruction for the place holder
     let placeholder = Instr::Call {
-        res: func.symtable.returns.clone(),
+        res: res.clone(),
         call: InternalCallTy::Static { cfg_no },
         return_tys,
         args: func
@@ -2012,6 +2218,11 @@ fn generate_modifier_dispatch(
                 ty: p.ty.clone(),
                 arg_no: i,
             })
+            .chain(used_returns.iter().map(|i| Expression::Variable {
+                loc: func.returns[*i].loc,
+                ty: func.returns[*i].ty.clone(),
+                var_no: func.symtable.returns[*i],
+            }))
             .collect(),
     };
 
@@ -2046,15 +2257,15 @@ fn generate_modifier_dispatch(
             &mut vartab,
             Instr::Return {
                 value: func
-                    .symtable
                     .returns
                     .iter()
-                    .map(|pos| Expression::Variable {
+                    .zip(&res)
+                    .map(|(ret, var_no)| Expression::Variable {
                         loc,
-                        ty: func.symtable.vars[pos].ty.clone(),
-                        var_no: *pos,
+                        ty: ret.ty.clone(),
+                        var_no: *var_no,
                     })
-                    .collect::<Vec<_>>(),
+                    .collect(),
             },
         );
     }

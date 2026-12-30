@@ -96,6 +96,11 @@ pub fn resolve_function_body(
 
         for attr in &def.attributes {
             if let pt::FunctionAttribute::BaseOrModifier(loc, base) = attr {
+                if is_modifier(&base.name, file_no, contract_no, ns) {
+                    // these are resolved below
+                    continue;
+                }
+
                 match ns.resolve_contract_with_namespace(file_no, &base.name, &mut diagnostics) {
                     Ok(base_no) => {
                         if base_no == contract_no || !is_base(base_no, contract_no, ns) {
@@ -180,49 +185,6 @@ pub fn resolve_function_body(
         ns.diagnostics.extend(diagnostics);
     }
 
-    // resolve modifiers on functions
-    if def.ty == pt::FunctionTy::Function {
-        let mut modifiers = Vec::new();
-        let mut diagnostics = Diagnostics::default();
-
-        for attr in &def.attributes {
-            if let pt::FunctionAttribute::BaseOrModifier(_, modifier) = attr {
-                if modifier.name.identifiers.len() != 1 {
-                    ns.diagnostics.push(Diagnostic::error(
-                        def.loc_prototype,
-                        format!("unknown modifier '{}' on function", modifier.name),
-                    ));
-                } else {
-                    let modifier_name = &modifier.name.identifiers[0];
-                    if let Ok(e) = function_call_pos_args(
-                        &modifier.loc,
-                        &modifier.name,
-                        pt::FunctionTy::Modifier,
-                        modifier.args.as_ref().unwrap_or(&Vec::new()),
-                        available_functions(
-                            &modifier_name.name,
-                            false,
-                            context.file_no,
-                            context.contract_no,
-                            ns,
-                        ),
-                        true,
-                        &mut context,
-                        ns,
-                        ResolveTo::Unknown,
-                        &mut symtable,
-                        &mut diagnostics,
-                    ) {
-                        modifiers.push(e);
-                    }
-                }
-            }
-        }
-
-        ns.diagnostics.extend(diagnostics);
-        ns.functions[function_no].modifiers = modifiers;
-    }
-
     // If there is no return statement, any unnamed return types will
     // implicitly be 0. If there is a return type which is a storage
     // reference (e.g. int[] storage), a value must be given via
@@ -275,6 +237,10 @@ pub fn resolve_function_body(
             symtable.returns.push(pos);
         }
     }
+
+    // Resolve modifiers on functions and constructors. This must be done after the return values are
+    // declared, since those can be used in the arguments.
+    resolve_modifiers(def, function_no, &mut symtable, &mut context, ns);
 
     let body = match def.body {
         None => return Ok(()),
@@ -337,6 +303,113 @@ pub fn resolve_function_body(
     std::mem::swap(&mut ns.functions[function_no].symtable, &mut symtable);
 
     Ok(())
+}
+
+/// Find the modifiers with this name. The name can have a contract in front, e.g. `Base.onlyOwner`
+fn find_modifiers(
+    name: &pt::IdentifierPath,
+    file_no: usize,
+    contract_no: usize,
+    ns: &mut Namespace,
+) -> Vec<usize> {
+    let Some((id, contract)) = name.identifiers.split_last() else {
+        return Vec::new();
+    };
+
+    let contract_no = if contract.is_empty() {
+        contract_no
+    } else {
+        let contract = pt::IdentifierPath {
+            loc: name.loc,
+            identifiers: contract.to_vec(),
+        };
+
+        match ns.resolve_contract_with_namespace(file_no, &contract, &mut Diagnostics::default()) {
+            Ok(base_no) if base_no == contract_no || is_base(base_no, contract_no, ns) => base_no,
+            _ => return Vec::new(),
+        }
+    };
+
+    let mut modifiers = available_functions(&id.name, false, file_no, Some(contract_no), ns);
+
+    modifiers.retain(|function_no| ns.functions[*function_no].ty == pt::FunctionTy::Modifier);
+
+    modifiers
+}
+
+/// The attribute of a constructor can be a modifier or a base contract
+fn is_modifier(
+    name: &pt::IdentifierPath,
+    file_no: usize,
+    contract_no: usize,
+    ns: &mut Namespace,
+) -> bool {
+    !find_modifiers(name, file_no, contract_no, ns).is_empty()
+}
+
+/// Resolve the modifiers of a function or a constructor
+fn resolve_modifiers(
+    def: &pt::FunctionDefinition,
+    function_no: usize,
+    symtable: &mut Symtable,
+    context: &mut ExprContext,
+    ns: &mut Namespace,
+) {
+    if !matches!(
+        def.ty,
+        pt::FunctionTy::Function | pt::FunctionTy::Constructor
+    ) {
+        return;
+    }
+
+    let mut modifiers = Vec::new();
+    let mut diagnostics = Diagnostics::default();
+
+    for attr in &def.attributes {
+        if let pt::FunctionAttribute::BaseOrModifier(_, modifier) = attr {
+            let candidates = context
+                .contract_no
+                .map(|contract_no| find_modifiers(&modifier.name, context.file_no, contract_no, ns))
+                .unwrap_or_default();
+
+            if candidates.is_empty() {
+                if def.ty == pt::FunctionTy::Constructor {
+                    // this is a base contract
+                    continue;
+                }
+
+                if modifier.name.identifiers.len() != 1 {
+                    ns.diagnostics.push(Diagnostic::error(
+                        def.loc_prototype,
+                        format!("unknown modifier '{}' on function", modifier.name),
+                    ));
+                    continue;
+                }
+            }
+
+            // `Base.onlyOwner` is the modifier of that contract, even if it is overridden
+            let virtual_call = modifier.name.identifiers.len() == 1;
+
+            if let Ok(e) = function_call_pos_args(
+                &modifier.loc,
+                &modifier.name,
+                pt::FunctionTy::Modifier,
+                modifier.args.as_ref().unwrap_or(&Vec::new()),
+                candidates,
+                virtual_call,
+                context,
+                ns,
+                ResolveTo::Unknown,
+                symtable,
+                &mut diagnostics,
+            ) {
+                modifiers.push(e);
+            }
+        }
+    }
+
+    ns.diagnostics.extend(diagnostics);
+    ns.functions[function_no].modifiers = modifiers;
 }
 
 /// Resolve a statement

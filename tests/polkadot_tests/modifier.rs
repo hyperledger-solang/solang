@@ -360,3 +360,46 @@ fn modifier_in_library() {
     runtime.function_expect_failure("test", 100u64.encode());
     runtime.function("test", 200u64.encode());
 }
+
+#[test]
+fn constructor_with_modifier() {
+    let src = r#"
+        abstract contract Base {
+            uint64 public log;
+
+            modifier around(uint64 x) {
+                log = log * 10 + x;
+                _;
+                log = log * 10 + x + 1;
+            }
+
+            constructor(uint64 a) around(a) {
+                log = log * 10 + 9;
+            }
+        }
+
+        contract c is Base {
+            modifier small(uint64 x) {
+                require(x < 100, "too large");
+                _;
+            }
+
+            constructor(uint64 b) small(b) Base(5) around(b) {
+                log = log * 10 + 8;
+            }
+        }"#;
+
+    let mut runtime = build_solidity(src);
+
+    runtime.constructor(0, 3u64.encode());
+    runtime.function("log", Vec::new());
+
+    assert_eq!(runtime.output(), 596_384u64.encode());
+
+    // the modifier rejects this
+    let mut runtime = build_solidity(src);
+
+    let mut input = runtime.blobs()[0].constructors[0].clone();
+    input.append(&mut 100u64.encode());
+    runtime.raw_constructor_failure(input);
+}
