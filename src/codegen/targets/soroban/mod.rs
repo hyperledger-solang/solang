@@ -1995,6 +1995,34 @@ fn validate_unsupported_codegen_instr(instr: &Instr, ns: &mut Namespace) {
         }
         _ => (),
     }
+
+    let mut unsupported = Vec::new();
+    instr.recurse_expressions(&mut unsupported, |expr, out| match expr {
+        Expression::Builtin { loc, kind, .. }
+            if !matches!(
+                kind,
+                crate::codegen::Builtin::ArrayLength
+                    | crate::codegen::Builtin::ReadFromBuffer
+                    | crate::codegen::Builtin::Signature
+                    | crate::codegen::Builtin::AddMod
+                    | crate::codegen::Builtin::MulMod
+                    | crate::codegen::Builtin::Concat
+            ) =>
+        {
+            out.push((*loc, format!("builtin {kind:?}")));
+            false
+        }
+        Expression::StructMember {
+            loc, expr: inner, ..
+        } if inner.ty().is_builtin_struct() == Some(StructType::AccountInfo) => {
+            out.push((*loc, "account info access".to_string()));
+            false
+        }
+        _ => true,
+    });
+    for (loc, op) in unsupported {
+        push_codegen_error(ns, CodegenError::unsupported_soroban_operation(loc, op));
+    }
 }
 
 fn unsupported_soroban_storage_type(ty: &Type, ns: &Namespace) -> Option<String> {
