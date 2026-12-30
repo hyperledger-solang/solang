@@ -1851,7 +1851,8 @@ fn post_incdec(
     }
 
     let res = vartab.temp_anonymous(ty);
-    let v = expression(var, cfg, contract_no, func, ns, vartab, opt, target);
+    // The variable must be evaluated once, for example in `array[i++]++`
+    let dest = expression(var, cfg, contract_no, func, ns, vartab, opt, target);
 
     let storage_type = storage_type(var, ns);
 
@@ -1859,19 +1860,19 @@ fn post_incdec(
         Type::Ref(ty) => Expression::Load {
             loc: var.loc(),
             ty: ty.as_ref().clone(),
-            expr: Box::new(v),
+            expr: Box::new(dest.clone()),
         },
         Type::StorageRef(_, ty) => load_storage(
             &var.loc(),
             ty.as_ref(),
-            v,
+            dest.clone(),
             cfg,
             vartab,
             storage_type.clone(),
             ns,
             target,
         ),
-        _ => v,
+        _ => dest.clone(),
     };
     cfg.add(
         vartab,
@@ -1923,7 +1924,6 @@ fn post_incdec(
             );
         }
         _ => {
-            let dest = expression(var, cfg, contract_no, func, ns, vartab, opt, target);
             let res = vartab.temp_anonymous(ty);
             cfg.add(
                 vartab,
@@ -2015,25 +2015,26 @@ fn pre_incdec(
     }
 
     let res = vartab.temp_anonymous(ty);
-    let v = expression(var, cfg, contract_no, func, ns, vartab, opt, target);
+    // The variable must be evaluated once, for example in `array[i++]++`
+    let dest = expression(var, cfg, contract_no, func, ns, vartab, opt, target);
     let storage_type = storage_type(var, ns);
     let v = match var.ty() {
         Type::Ref(ty) => Expression::Load {
             loc: var.loc(),
             ty: ty.as_ref().clone(),
-            expr: Box::new(v),
+            expr: Box::new(dest.clone()),
         },
         Type::StorageRef(_, ty) => load_storage(
             &var.loc(),
             ty.as_ref(),
-            v,
+            dest.clone(),
             cfg,
             vartab,
             storage_type.clone(),
             ns,
             target,
         ),
-        _ => v,
+        _ => dest.clone(),
     };
     let one = Box::new(Expression::NumberLiteral {
         loc: *loc,
@@ -2082,8 +2083,7 @@ fn pre_incdec(
             );
         }
         _ => {
-            let dest = expression(var, cfg, contract_no, func, ns, vartab, opt, target);
-
+            // This is a pointer to memory or a storage slot
             match var.ty() {
                 Type::StorageRef(..) => {
                     let value = target.prepare_storage_value(
