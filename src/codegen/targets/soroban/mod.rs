@@ -15,7 +15,7 @@ use self::encoding::{
 use self::events::SorobanEventEmitter;
 use self::storage_path::{
     is_descent_storage_expr, lower_storage_path, path_delete_map, path_load, path_load_map,
-    path_store, Idx,
+    path_load_or_default, path_store, Idx,
 };
 use crate::codegen::cfg::{ASTFunction, ControlFlowGraph, Instr, InternalCallTy};
 use crate::codegen::error::CodegenError;
@@ -1639,6 +1639,13 @@ pub(crate) fn soroban_storage_array_length_ast(
             }
             Type::DynamicBytes => LengthKind::Bytes,
             Type::String => LengthKind::String,
+            Type::Array(_, dims) if is_nested_in_storage(array) => match dims.last() {
+                Some(ast::ArrayLength::Fixed(length)) => LengthKind::Fixed(length.clone()),
+                _ => return None,
+            },
+            Type::Bytes(length) if is_nested_in_storage(array) => {
+                LengthKind::Fixed((*length).into())
+            }
             _ => return None,
         },
         _ => return None,
@@ -1646,6 +1653,28 @@ pub(crate) fn soroban_storage_array_length_ast(
 
     let (_, path, storage_type) =
         lower_storage_path(array, cfg, contract_no, func, ns, vartab, opt, target);
+
+    if let LengthKind::Fixed(length) = len_kind {
+        // The length is known, but an index of an outer array can be out of bounds. Load the value,
+        // so that the host checks the indices.
+        if path.idxs.iter().any(|idx| matches!(idx, Idx::Array(_))) {
+            path_load_or_default(
+                &path,
+                array.ty().deref_any(),
+                &storage_type,
+                cfg,
+                vartab,
+                ns,
+            );
+        }
+
+        return Some(Expression::NumberLiteral {
+            loc: array.loc(),
+            ty: ty.clone(),
+            value: length,
+        });
+    }
+
     // A path through a mapping must be read with map_get (and a default for a missing key),
     // exactly like soroban_storage_load does; vec_get on a map handle traps.
     let handle = if path.idxs.iter().any(|i| matches!(i, Idx::Map { .. })) {
@@ -1672,6 +1701,7 @@ pub(crate) fn soroban_storage_array_length_ast(
             vartab,
             ns,
         ),
+        LengthKind::Fixed(_) => unreachable!(),
     })
 }
 
@@ -1679,6 +1709,17 @@ enum LengthKind {
     Vec,
     Bytes,
     String,
+    /// The length is part of the type
+    Fixed(BigInt),
+}
+
+/// Is this value inside of a struct, or of an element of an array or mapping, in contract storage
+fn is_nested_in_storage(expr: &ast::Expression) -> bool {
+    match expr {
+        ast::Expression::StructMember { ty, .. } => ty.is_contract_storage(),
+        ast::Expression::Subscript { array, .. } => is_descent_storage_expr(array),
+        _ => false,
+    }
 }
 
 pub(crate) fn soroban_host_call(
