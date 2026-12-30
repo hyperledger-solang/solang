@@ -5,6 +5,7 @@ mod alloc;
 mod array_args;
 mod array_bytes_strings;
 mod array_nested;
+mod array_push_reference;
 mod array_scalars;
 mod array_static;
 mod array_structs;

@@ -1509,6 +1509,58 @@ fn array_literal() {
     );
 }
 
+/// `push()` without an argument returns the new element: a reference if it is assigned, else its
+/// value, which is zero
+#[test]
+fn storage_array_push_reference() {
+    let mut vm = build_solidity(
+        r#"
+        contract foo {
+            struct point {
+                int32 x;
+                int32 y;
+            }
+
+            uint64 first = 9;
+            int32[] list;
+            bytes data;
+            point[] points;
+            int32[][] rows;
+
+            function test() public {
+                list.push() = 102;
+                int32 value = list.push();
+                assert(value == 0);
+                assert(list.push() + 5 == 5);
+                assert(list.length == 3);
+                assert(list[0] == 102 && list[1] == 0);
+
+                data.push() = 0x41;
+                bytes memory copy = data;
+                assert(copy.length == 1 && copy[0] == 0x41);
+
+                points.push().y = 7;
+                points.push().x += 5;
+                assert(points.length == 2);
+                assert(points[0].x == 0 && points[0].y == 7);
+                assert(points[1].x == 5 && points[1].y == 0);
+
+                rows.push().push() = 4;
+                assert(rows.length == 1 && rows[0].length == 1 && rows[0][0] == 4);
+            }
+        }"#,
+    );
+
+    let data_account = vm.initialize_data_account();
+    vm.function("new")
+        .accounts(vec![("dataAccount", data_account)])
+        .call();
+
+    vm.function("test")
+        .accounts(vec![("dataAccount", data_account)])
+        .call();
+}
+
 #[test]
 fn storage_pop_push() {
     let mut vm = build_solidity(

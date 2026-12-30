@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::arrays::soroban_storage_push_reference;
 use super::encoding::soroban_encode_arg;
 use super::map::{is_true, map_del, map_get, map_get_or_default, map_has, map_put};
 use super::{soroban_default_handle, soroban_field_index_val};
@@ -57,7 +58,7 @@ pub(crate) fn is_descent_storage_expr(e: &ast::Expression) -> bool {
         ast::Expression::Subscript { array_ty, .. } => {
             is_array_descent(array_ty) || is_map_descent(array_ty)
         }
-        _ => false,
+        _ => e.is_new_storage_element(),
     }
 }
 
@@ -73,6 +74,9 @@ pub(crate) fn root_storage_type(expr: &ast::Expression, ns: &Namespace) -> Optio
             .and_then(|v| v.storage_type.clone()),
         ast::Expression::StructMember { expr: inner, .. }
         | ast::Expression::Subscript { array: inner, .. } => root_storage_type(inner, ns),
+        ast::Expression::Builtin { args, .. } if expr.is_new_storage_element() => {
+            root_storage_type(&args[0], ns)
+        }
         _ => None,
     }
 }
@@ -138,6 +142,20 @@ pub(crate) fn lower_storage_lvalue(
                 expr: Box::new(inner),
                 index: Box::new(key),
             }
+        }
+        ast::Expression::Builtin { loc, tys, args, .. } if left.is_new_storage_element() => {
+            soroban_storage_push_reference(
+                loc,
+                &tys[0],
+                args,
+                cfg,
+                contract_no,
+                func,
+                ns,
+                vartab,
+                opt,
+                target,
+            )
         }
         _ => expression(left, cfg, contract_no, func, ns, vartab, opt, target),
     }

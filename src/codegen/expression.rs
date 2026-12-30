@@ -1356,7 +1356,15 @@ pub fn expression(
             // TODO: since array push is builtin i suggest to movt it to
             // targets/target/mod.rs
             if args[0].ty().is_contract_storage() {
-                target.storage_array_push(loc, args, cfg, contract_no, func, ns, vartab, opt)
+                let res =
+                    target.storage_array_push(loc, args, cfg, contract_no, func, ns, vartab, opt);
+
+                if args.len() == 1 && !ty[0].is_contract_storage() {
+                    // The new element has a value type, so this is its value and not a reference
+                    ty[0].default(ns).unwrap_or(res)
+                } else {
+                    res
+                }
             } else {
                 let second_arg = if args.len() > 1 {
                     expression(&args[1], cfg, contract_no, func, ns, vartab, opt, target)
@@ -3269,6 +3277,36 @@ pub fn assign_single(
                 ty: ty.clone(),
                 var_no: *var_no,
             }
+        }
+        // `array.push() = value` is `array.push(value)`
+        ast::Expression::Builtin {
+            loc,
+            kind: ast::Builtin::ArrayPush,
+            args,
+            ..
+        } if !left.ty().is_contract_storage() => {
+            let ty = cfg_right.ty();
+            let var_no = vartab.temp_anonymous(&ty);
+
+            cfg.add(
+                vartab,
+                Instr::Set {
+                    loc: *loc,
+                    res: var_no,
+                    expr: cfg_right,
+                },
+            );
+
+            let value = ast::Expression::Variable {
+                loc: *loc,
+                ty,
+                var_no,
+            };
+            let args = [args[0].clone(), value.clone()];
+
+            target.storage_array_push(loc, &args, cfg, contract_no, func, ns, vartab, opt);
+
+            expression(&value, cfg, contract_no, func, ns, vartab, opt, target)
         }
         _ => {
             if ns.target == Target::Soroban {

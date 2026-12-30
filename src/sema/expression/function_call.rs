@@ -913,7 +913,9 @@ fn try_storage_reference(
                             Type::Void
                         }
                         0 => {
-                            if elem_ty.is_reference_type(ns) {
+                            if *resolve_to == ResolveTo::Discard {
+                                Type::Void
+                            } else if elem_ty.is_reference_type(ns) {
                                 Type::StorageRef(false, Box::new(elem_ty))
                             } else {
                                 elem_ty

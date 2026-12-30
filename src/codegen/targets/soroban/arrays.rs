@@ -46,6 +46,48 @@ pub(crate) fn soroban_storage_push(
     opt: &Options,
     target: &dyn TargetCodegen,
 ) -> Expression {
+    storage_push_back(loc, args, cfg, contract_no, func, ns, vartab, opt, target).0
+}
+
+/// `array.push()` as a reference to the new element, for example in `array.push().field = 1`
+pub(crate) fn soroban_storage_push_reference(
+    loc: &pt::Loc,
+    ty: &Type,
+    args: &[ast::Expression],
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> Expression {
+    let (array, old_vec_obj) =
+        storage_push_back(loc, args, cfg, contract_no, func, ns, vartab, opt, target);
+    let index = soroban_vec_len(loc, &Type::Uint(64), old_vec_obj, cfg, vartab, ns);
+
+    Expression::Subscript {
+        loc: *loc,
+        ty: ty.clone(),
+        array_ty: args[0].ty(),
+        expr: Box::new(array),
+        index: Box::new(index),
+    }
+}
+
+/// Push a value, or the default value of the element if there is none. Returns the array, and the
+/// object it had before.
+fn storage_push_back(
+    loc: &pt::Loc,
+    args: &[ast::Expression],
+    cfg: &mut ControlFlowGraph,
+    contract_no: usize,
+    func: Option<&Function>,
+    ns: &Namespace,
+    vartab: &mut Vartable,
+    opt: &Options,
+    target: &dyn TargetCodegen,
+) -> (Expression, Expression) {
     let base = &args[0];
     let vec_ty = base.ty();
 
@@ -59,9 +101,10 @@ pub(crate) fn soroban_storage_push(
         lower_storage_path(base, cfg, contract_no, func, ns, vartab, opt, target);
     let old_vec_obj =
         path_load_or_default(&path, vec_ty.deref_any(), &storage_type, cfg, vartab, ns);
-    let new_vec_var = soroban_vec_push_back(loc, old_vec_obj, &vec_ty, value, cfg, ns, vartab);
+    let new_vec_var =
+        soroban_vec_push_back(loc, old_vec_obj.clone(), &vec_ty, value, cfg, ns, vartab);
     path_store(&path, new_vec_var, &storage_type, cfg, vartab, ns);
-    dest
+    (dest, old_vec_obj)
 }
 
 fn soroban_vec_pop_back(

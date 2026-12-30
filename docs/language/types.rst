@@ -325,8 +325,9 @@ methods.
 Calling the method ``pop()`` on an empty array is an error and contract execution will abort,
 just like when accessing an element beyond the end of an array.
 
-``push()`` without any arguments returns a storage reference. This is only available for types
-that support storage references (see below).
+``push()`` without any arguments adds an element which is zero, and returns a reference to it. The new
+element can be assigned directly, e.g. ``array.push() = 5;`` or ``array.push().field = 5;``. A storage
+reference to it can only be saved for types that support storage references (see below).
 
 .. include:: ../examples/array_type_dynamic_push.sol
   :code: solidity

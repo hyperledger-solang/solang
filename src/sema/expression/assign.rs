@@ -7,6 +7,8 @@ use crate::sema::expression::resolve_expression::expression;
 use crate::sema::expression::{ExprContext, ResolveTo};
 use crate::sema::symtable::Symtable;
 use crate::sema::unused_variable::{assigned_variable, used_variable};
+use num_bigint::BigInt;
+use num_traits::Zero;
 use solang_parser::diagnostics::Diagnostic;
 use solang_parser::pt;
 use solang_parser::pt::CodeLocation;
@@ -118,6 +120,15 @@ pub(super) fn assign_single(
             left: Box::new(var.clone()),
             right: Box::new(val.cast(&right.loc(), var_ty, true, ns, diagnostics)?),
         }),
+        // `array.push() = value`
+        _ if var.is_new_storage_element() && !var_ty.is_contract_storage() => {
+            Ok(Expression::Assign {
+                loc: *loc,
+                ty: var_ty.clone(),
+                left: Box::new(var),
+                right: Box::new(val.cast(&right.loc(), &var_ty, true, ns, diagnostics)?),
+            })
+        }
         _ => match &var_ty {
             // If the variable is a Type::Ref(Type::Ref(..)), we must load it.
             Type::Ref(inner) if matches!(**inner, Type::Ref(_)) => Ok(Expression::Assign {
@@ -420,17 +431,25 @@ pub(super) fn assign_expr(
                 }
 
                 match r_ty.as_ref() {
-                    Type::Bytes(_) | Type::Int(_) | Type::Uint(_) => Ok(Expression::Assign {
-                        loc: *loc,
-                        ty: *r_ty.clone(),
-                        left: Box::new(var.clone()),
-                        right: Box::new(assign_operation(
-                            var.cast(loc, r_ty, true, ns, diagnostics)?,
-                            r_ty,
-                            ns,
-                            diagnostics,
-                        )?),
-                    }),
+                    Type::Bytes(_) | Type::Int(_) | Type::Uint(_) => {
+                        // Reading `array.push().field` would push a second element
+                        let old_value = if var.is_part_of_new_storage_element(ns) {
+                            Expression::NumberLiteral {
+                                loc: var.loc(),
+                                ty: *r_ty.clone(),
+                                value: BigInt::zero(),
+                            }
+                        } else {
+                            var.cast(loc, r_ty, true, ns, diagnostics)?
+                        };
+
+                        Ok(Expression::Assign {
+                            loc: *loc,
+                            ty: *r_ty.clone(),
+                            left: Box::new(var.clone()),
+                            right: Box::new(assign_operation(old_value, r_ty, ns, diagnostics)?),
+                        })
+                    }
                     _ => {
                         diagnostics.push(Diagnostic::error(
                             var.loc(),
