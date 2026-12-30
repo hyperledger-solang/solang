@@ -81,10 +81,7 @@ const MAX_VALUES: usize = 100;
 /// some information when hovering over a variable.
 pub fn strength_reduce(cfg: &mut ControlFlowGraph, ns: &mut Namespace) {
     // reaching definitions for integer calculations
-    let mut block_vars = HashMap::new();
-    let mut vars = HashMap::new();
-
-    reaching_values(0, cfg, &mut vars, &mut block_vars, ns);
+    let block_vars = reaching_values(cfg, ns);
 
     // now we have all the reaching values for the top of each block
     // we can now step through each block and do any strength reduction where possible
