@@ -497,7 +497,12 @@ pub(super) fn power(
         };
     }
 
-    let exp = expression(e, context, ns, symtable, diagnostics, ResolveTo::Unknown)?;
+    let exp_resolve = if matches!(resolve_to, ResolveTo::Type(ty) if ty.is_signed_int(ns)) {
+        ResolveTo::Unknown
+    } else {
+        resolve_to
+    };
+    let exp = expression(e, context, ns, symtable, diagnostics, exp_resolve)?;
 
     check_var_usage_expression(ns, &base, &exp, symtable);
 
