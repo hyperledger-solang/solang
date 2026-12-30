@@ -1736,6 +1736,9 @@ pub(crate) fn soroban_address_compare(
 }
 
 pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace) {
+    // Several return values are described as one tuple (`ScSpecTypeTuple`), which has at most 12 types.
+    const ACCESSOR_RETURNS_MAX: usize = 12;
+
     for variable in &ns.contracts[contract_no].variables {
         if !matches!(variable.visibility, pt::Visibility::Public(_)) {
             continue;
@@ -1748,6 +1751,19 @@ pub(super) fn validate_accessor_abi_types(contract_no: usize, ns: &mut Namespace
                     "type '{unsupported_type}' is not supported as a Soroban public variable accessor return value"
                 ),
             ));
+        }
+
+        if let Type::Struct(struct_ty) = accessor_type(&variable.ty) {
+            let count = struct_ty.accessor_members(ns).len();
+
+            if count > ACCESSOR_RETURNS_MAX {
+                ns.diagnostics.push(Diagnostic::error(
+                    variable.loc,
+                    format!(
+                        "accessor function would return {count} values, but a Soroban function can return at most {ACCESSOR_RETURNS_MAX}"
+                    ),
+                ));
+            }
         }
     }
 }
@@ -1875,21 +1891,36 @@ fn is_public_accessor(cfg: &ControlFlowGraph, ns: &Namespace) -> bool {
     }
 }
 
-fn unsupported_accessor_type(ty: &Type, ns: &Namespace) -> Option<String> {
+/// The type which is left after the mapping keys and array indices of an accessor function.
+fn accessor_type(ty: &Type) -> &Type {
     match ty {
-        Type::Mapping(mapping) => unsupported_accessor_type(mapping.value.as_ref(), ns),
-        Type::Array(elem, _) => unsupported_accessor_type(elem.as_ref(), ns),
-        Type::Struct(struct_ty) => {
-            let fields = &struct_ty.definition(ns).fields;
+        Type::Mapping(mapping) => accessor_type(mapping.value.as_ref()),
+        Type::Array(elem, _) => accessor_type(elem.as_ref()),
+        _ => ty,
+    }
+}
 
-            if fields.len() > 1 {
-                Some(ty.to_string(ns))
-            } else {
-                fields
-                    .first()
-                    .and_then(|field| unsupported_accessor_type(&field.ty, ns))
-            }
-        }
+/// The accessor function of a struct returns its members, so their types are checked.
+fn unsupported_accessor_type(ty: &Type, ns: &Namespace) -> Option<String> {
+    match accessor_type(ty) {
+        Type::Struct(struct_ty) => struct_ty
+            .accessor_members(ns)
+            .iter()
+            .find_map(|(_, member)| unsupported_accessor_member_type(&member.ty, ns)),
+        _ => None,
+    }
+}
+
+fn unsupported_accessor_member_type(ty: &Type, ns: &Namespace) -> Option<String> {
+    match ty {
+        // A contract which is read from a struct in storage cannot be encoded yet.
+        Type::Contract(_) | Type::ExternalFunction { .. } => Some(ty.to_string(ns)),
+        Type::Array(elem, _) => unsupported_accessor_member_type(elem.as_ref(), ns),
+        Type::Struct(struct_ty) => struct_ty
+            .definition(ns)
+            .fields
+            .iter()
+            .find_map(|field| unsupported_accessor_member_type(&field.ty, ns)),
         _ => None,
     }
 }
