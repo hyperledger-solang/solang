@@ -131,6 +131,12 @@ fn instr_transfers(block_no: usize, block: &BasicBlock) -> Vec<Vec<Transfer>> {
         };
 
         transfers.push(match instr {
+            // Assigning a variable to itself does not change its definitions
+            Instr::Set {
+                res,
+                expr: Expression::Variable { var_no: src, .. },
+                ..
+            } if res == src => Vec::new(),
             Instr::Set {
                 res,
                 expr: Expression::Variable { var_no: src, .. },
@@ -146,17 +152,14 @@ fn instr_transfers(block_no: usize, block: &BasicBlock) -> Vec<Vec<Transfer>> {
             }
             Instr::Set { res, .. } => set_var(&[*res]),
             Instr::Call { res, .. } => set_var(res),
-            Instr::LoadStorage { res, .. } | Instr::PopStorage { res: Some(res), .. } => {
-                set_var(&[*res])
-            }
-            Instr::PushMemory { array, res, .. } => {
+            Instr::LoadStorage { res, .. }
+            | Instr::PushStorage { res, .. }
+            | Instr::PopStorage { res: Some(res), .. } => set_var(&[*res]),
+            Instr::PushMemory { array, res, .. } | Instr::PopMemory { array, res, .. } => {
                 let mut v = set_var(&[*res]);
                 v.push(Transfer::Mod { var_no: *array });
 
                 v
-            }
-            Instr::PopMemory { array, .. } => {
-                vec![Transfer::Mod { var_no: *array }]
             }
             Instr::ExternalCall {
                 success: Some(res), ..
