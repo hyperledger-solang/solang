@@ -183,15 +183,16 @@ fn filter_comments(
                 let mut start = loc.start() + 3;
                 let mut grouped_comments = Vec::new();
                 let len = comment.len();
-                for s in comment[3..len - 2].lines() {
-                    if let Some((i, _)) = s
+                // Keep newline bytes when advancing the source offset.
+                for line in comment[3..len - 2].split_inclusive('\n') {
+                    if let Some((i, _)) = line
                         .char_indices()
                         .find(|(_, ch)| !ch.is_whitespace() && *ch != '*')
                     {
-                        grouped_comments.push((start + i, s[i..].trim_end()));
+                        grouped_comments.push((start + i, line[i..].trim_end()));
                     }
 
-                    start += s.len() + 1;
+                    start += line.len();
                 }
                 Some((CommentType::Block, grouped_comments))
             }
@@ -291,6 +292,48 @@ contract Test {
                     value: value.into(),
                     value_offset: offset,
                 }]
+            );
+        }
+    }
+
+    #[test]
+    fn block_comment_offsets_with_mixed_line_endings() {
+        for (first, second) in [("\n", "\n"), ("\r\n", "\r\n"), ("\r\n", "\n")] {
+            let src = format!(
+                "contract Counter {{\n\
+                 /**{first} *{second} * Description with café{first} * continued{second}\
+                 * @dev   First value{first} * @return Second value */\n\
+                 function example() external {{}}\n\
+                 }}"
+            );
+            let (_, comments) = crate::parse(&src, 0).unwrap();
+            let offset = src.find("Description with café").unwrap();
+
+            assert_eq!(
+                parse_doccomments(&comments, 0, src.len()),
+                vec![DocComment::Block {
+                    comments: vec![
+                        DocCommentTag {
+                            tag: "notice".into(),
+                            tag_offset: offset,
+                            value: "Description with café\ncontinued".into(),
+                            value_offset: offset,
+                        },
+                        DocCommentTag {
+                            tag: "dev".into(),
+                            tag_offset: src.find("@dev").unwrap() + 1,
+                            value: "First value".into(),
+                            value_offset: src.find("First value").unwrap(),
+                        },
+                        DocCommentTag {
+                            tag: "return".into(),
+                            tag_offset: src.find("@return").unwrap() + 1,
+                            value: "Second value".into(),
+                            value_offset: src.find("Second value").unwrap(),
+                        },
+                    ],
+                }],
+                "line endings {first:?} and {second:?}"
             );
         }
     }
