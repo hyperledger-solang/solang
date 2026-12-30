@@ -251,6 +251,23 @@ fn divisions_by_zero() {
     let mut runtime = build_solidity(
         "
         contract test {
+            uint64 divisor = 0;
+            function do_test() public returns (uint64 result){
+                result = 100 / divisor;
+            }
+        }",
+    );
+
+    runtime.function_expect_failure("do_test", Vec::new());
+}
+
+#[test]
+fn divisions_by_zero_256_bits() {
+    // The divisor comes from storage, so it can be any 256 bit value. This is not a wasm
+    // instruction, so there is no trap.
+    let mut runtime = build_solidity(
+        "
+        contract test {
             uint256 divisor = 0;
             function do_test() public returns (uint256 result){
                 result = 100 / divisor;
@@ -258,7 +275,14 @@ fn divisions_by_zero() {
         }",
     );
 
+    runtime.constructor(0, Vec::new());
     runtime.function_expect_failure("do_test", Vec::new());
+
+    // Panic(0x12)
+    let mut expected = vec![0x4e, 0x48, 0x7b, 0x71, 0x12];
+    expected.resize(36, 0);
+
+    assert_eq!(runtime.output(), expected);
 }
 
 #[test]
@@ -1029,6 +1053,56 @@ fn multiply() {
 
         assert_eq!(res, runtime.output());
     }
+}
+
+#[test]
+fn multiply_values_from_storage() {
+    let mut runtime = build_solidity(
+        "
+        contract c {
+            uint256 stored = 2 ** 100;
+            uint64[] list;
+
+            function multiply(uint256 x) public view returns (uint256) {
+                return stored * x;
+            }
+
+            function branch() public view returns (uint256) {
+                uint256 a = 1;
+                if (stored > 5) {
+                    a = stored;
+                }
+                return a * 3;
+            }
+
+            function pop() public returns (uint256) {
+                list.push(2 ** 63);
+                uint256 a = list.pop();
+                return a * 10;
+            }
+        }",
+    );
+
+    runtime.constructor(0, Vec::new());
+
+    let mut check = |name: &str, args: Vec<u8>, expected: BigInt| {
+        runtime.function(name, args);
+
+        assert_eq!(
+            BigInt::from_bytes_le(Sign::Plus, &runtime.output()),
+            expected,
+            "{name}"
+        );
+    };
+
+    let one = BigInt::from(1);
+    let mut arg = vec![0u8; 32];
+    arg[0] = 7;
+
+    // these do not fit into 64 bits
+    check("multiply", arg, (&one << 100) * 7);
+    check("branch", Vec::new(), (&one << 100) * 3);
+    check("pop", Vec::new(), (&one << 63) * 10);
 }
 
 #[test]

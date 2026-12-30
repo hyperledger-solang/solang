@@ -8,8 +8,9 @@ use num_traits::Signed;
 use num_traits::Zero;
 use std::collections::HashSet;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
-#[derive(Hash, Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Value {
     // which bits are known
     pub(super) known_bits: BitArray<[u8; 32], Lsb0>,
@@ -17,6 +18,15 @@ pub(super) struct Value {
     pub(super) value: BitArray<[u8; 32], Lsb0>,
     // type
     pub(super) bits: usize,
+}
+
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // A BitArray would hash each bit on its own, and that takes most of the time of this pass
+        self.known_bits.data.hash(state);
+        self.value.data.hash(state);
+        self.bits.hash(state);
+    }
 }
 
 impl fmt::Display for Value {

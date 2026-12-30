@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::value::Value;
-use super::{bigint_to_bitarr, highest_set_bit, track, Bits, Variables};
+use super::{bigint_to_bitarr, highest_set_bit, track, Bits, Variables, MAX_VALUES};
 use crate::codegen::Expression;
 use crate::sema::ast::RetrieveType;
 use crate::sema::ast::{Namespace, Type};
@@ -10,11 +10,70 @@ use itertools::Itertools;
 use num_bigint::{BigInt, Sign};
 use std::collections::HashSet;
 
+/// If the two sides of an expression have more combinations of values than this, then we do not go
+/// through all of them. This is needed to keep the compilation time reasonable.
+const MAX_COMBINATIONS: usize = 400;
+
+/// Give all the values which an expression can have. The set is never empty if the type is one we
+/// keep track of, and has no more than MAX_VALUES entries.
 pub(super) fn expression_values(
     expr: &Expression,
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
+    let set = calculate_values(expr, vars, ns);
+
+    if set.is_empty() {
+        // the expression depends on something which we know nothing about
+        unknown_values(&expr.ty(), ns)
+    } else if set.len() > MAX_VALUES {
+        common_bits(&set)
+    } else {
+        set
+    }
+}
+
+/// Give the values of both sides of a binary expression. The caller combines each value on the left
+/// with each value on the right. If this would be too much work, then the side with the most values
+/// is replaced with a single value.
+fn operand_values(
+    left: &Expression,
+    right: &Expression,
+    vars: &Variables,
+    ns: &Namespace,
+) -> (HashSet<Value>, HashSet<Value>) {
+    let left = expression_values(left, vars, ns);
+    let right = expression_values(right, vars, ns);
+
+    if left.len() * right.len() <= MAX_COMBINATIONS {
+        (left, right)
+    } else if left.len() > right.len() {
+        (common_bits(&left), right)
+    } else {
+        let right = common_bits(&right);
+
+        (left, right)
+    }
+}
+
+/// Replace a set of values with a single value. The bits which are the same in all of the values are
+/// known, the others are unknown.
+fn common_bits(set: &HashSet<Value>) -> HashSet<Value> {
+    let first = set.iter().next().unwrap();
+    let mut known_bits = first.known_bits;
+
+    for v in set {
+        known_bits &= v.known_bits & !(v.value ^ first.value);
+    }
+
+    HashSet::from([Value {
+        known_bits,
+        value: first.value & known_bits,
+        bits: first.bits,
+    }])
+}
+
+fn calculate_values(expr: &Expression, vars: &Variables, ns: &Namespace) -> HashSet<Value> {
     match expr {
         Expression::NumberLiteral { ty, value, .. } => number_literal_values(ty, value, ns),
         Expression::BoolLiteral { value, .. } => bool_literal_values(*value),
@@ -82,29 +141,31 @@ pub(super) fn expression_values(
 
             HashSet::new()
         }
-        e => {
-            let ty = e.ty();
-            let mut set = HashSet::new();
-
-            if track(&ty) {
-                // the all bits known
-                let mut known_bits = BitArray::new([!0u8; 32]);
-
-                let bits = ty.bits(ns) as usize;
-
-                // set the bits from the value to unknown
-                known_bits[0..bits].fill(false);
-
-                set.insert(Value {
-                    known_bits,
-                    value: BitArray::new([0u8; 32]),
-                    bits,
-                });
-            }
-
-            set
-        }
+        e => unknown_values(&e.ty(), ns),
     }
+}
+
+/// The set with the unknown value, or the empty set if we do not keep track of the type
+fn unknown_values(ty: &Type, ns: &Namespace) -> HashSet<Value> {
+    let mut set = HashSet::new();
+
+    if track(ty) {
+        // the all bits known
+        let mut known_bits = BitArray::new([!0u8; 32]);
+
+        let bits = ty.bits(ns) as usize;
+
+        // set the bits from the value to unknown
+        known_bits[0..bits].fill(false);
+
+        set.insert(Value {
+            known_bits,
+            value: BitArray::new([0u8; 32]),
+            bits,
+        });
+    }
+
+    set
 }
 
 fn number_literal_values(ty: &Type, v: &BigInt, ns: &Namespace) -> HashSet<Value> {
@@ -203,8 +264,7 @@ fn bitwise_or_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -225,8 +285,7 @@ fn bitwise_and_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     // bitwise and
     // value bits become 0 if right known_bit and !value
@@ -247,8 +306,7 @@ fn bitwise_xor_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     // bitwise and
     // value bits become 0 if right known_bit and !value
@@ -274,8 +332,7 @@ fn add_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -330,8 +387,7 @@ fn subtract_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -382,8 +438,7 @@ fn multiply_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -485,8 +540,7 @@ fn more_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -542,8 +596,7 @@ fn more_equal_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -599,8 +652,7 @@ fn less_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -656,8 +708,7 @@ fn less_equal_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left, vars, ns);
-    let right = expression_values(right, vars, ns);
+    let (left, right) = operand_values(left, right, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -712,8 +763,7 @@ fn equal_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left_expr, vars, ns);
-    let right = expression_values(right_expr, vars, ns);
+    let (left, right) = operand_values(left_expr, right_expr, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
@@ -753,8 +803,7 @@ fn not_equal_values(
     vars: &Variables,
     ns: &Namespace,
 ) -> HashSet<Value> {
-    let left = expression_values(left_expr, vars, ns);
-    let right = expression_values(right_expr, vars, ns);
+    let (left, right) = operand_values(left_expr, right_expr, vars, ns);
 
     left.iter()
         .cartesian_product(right.iter())
