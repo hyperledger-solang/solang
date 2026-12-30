@@ -10,6 +10,7 @@ use crate::emit::cfg::emit_cfg;
 use crate::{emit::Binary, sema::ast};
 use funty::Fundamental;
 use inkwell::{
+    attributes::AttributeLoc,
     context::Context,
     module::{Linkage, Module},
     types::FunctionType,
@@ -346,7 +347,8 @@ impl SorobanTarget {
         Self::emit_functions_with_spec(contract, &mut bin, context, contract_no, &mut export_list);
         Self::emit_struct_spec_entries(context, contract, &mut bin, contract_no);
         Self::emit_event_spec_entries(context, &mut bin, contract_no);
-        bin.internalize(export_list.as_slice());
+        let export_list: Vec<&str> = export_list.iter().map(String::as_str).collect();
+        bin.internalize(&export_list);
 
         //Self::emit_initializer(&mut binary, ns, contract.constructors(ns).first());
 
@@ -362,7 +364,7 @@ impl SorobanTarget {
         bin: &mut Binary<'a>,
         context: &'a Context,
         _contract_no: usize,
-        export_list: &mut Vec<&'a str>,
+        export_list: &mut Vec<String>,
     ) {
         let mut defines = Vec::new();
 
@@ -391,13 +393,26 @@ impl SorobanTarget {
                     &cfg.name
                 };
                 Self::emit_function_spec_entry(context, cfg, name.to_string(), bin);
-                export_list.push(name);
+                if !Self::is_runtime_symbol(bin, &cfg.name) {
+                    export_list.push(name.to_string());
+                }
                 Linkage::External
             } else {
                 Linkage::Internal
             };
 
-            let func_decl = if let Some(func) = bin.module.get_function(&cfg.name) {
+            let func_decl = if cfg.public && Self::is_runtime_symbol(bin, &cfg.name) {
+                // Keep the symbol of the runtime function, since it is found by name. The name of
+                // the wasm export does not have to be the name of the symbol.
+                let symbol = format!("{}.exported", cfg.name);
+                let func = bin.module.add_function(&symbol, ftype, Some(linkage));
+                func.add_attribute(
+                    AttributeLoc::Function,
+                    context.create_string_attribute("wasm-export-name", &cfg.name),
+                );
+                export_list.push(symbol);
+                func
+            } else if let Some(func) = bin.module.get_function(&cfg.name) {
                 // must not have a body yet
                 assert_eq!(func.get_first_basic_block(), None);
 
@@ -418,6 +433,18 @@ impl SorobanTarget {
         for (func_decl, cfg) in defines {
             emit_cfg(&mut SorobanTarget, bin, contract, cfg, func_decl);
         }
+    }
+
+    /// Is this the name of a function in the runtime library, or of one LLVM or codegen may call?
+    /// A public function in the contract can have the same name.
+    fn is_runtime_symbol(bin: &Binary, name: &str) -> bool {
+        matches!(
+            name,
+            "memcpy" | "memmove" | "memset" | "memcmp" | "storage_initializer"
+        ) || bin
+            .module
+            .get_function(name)
+            .is_some_and(|func| func.get_first_basic_block().is_some())
     }
 
     fn emit_env_meta_entries<'a>(context: &'a Context, bin: &mut Binary<'a>, opt: &'a Options) {
