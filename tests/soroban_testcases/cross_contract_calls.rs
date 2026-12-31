@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::build_solidity;
+use crate::{build_solidity, compile_soroban};
+use solang_parser::diagnostics::Level;
 use soroban_sdk::{IntoVal, Val};
 
 #[test]
@@ -52,4 +53,20 @@ fn simple_cross_contract() {
 
     println!("second res {res:?}");
     assert!(expected.shallow_eq(&res));
+}
+
+#[test]
+fn delegatecall_is_rejected_on_soroban() {
+    let ns = compile_soroban(
+        r#"contract C {
+            function f(address a) public returns (bool) {
+                (bool ok, ) = a.delegatecall(hex"");
+                return ok;
+            }
+        }"#,
+    );
+    assert!(ns
+        .diagnostics
+        .iter()
+        .any(|d| d.level == Level::Error && d.message.contains("delegatecall")));
 }
