@@ -201,7 +201,6 @@ fn spec_has_one_tuple_output() {
 }
 
 #[test]
-#[ignore = "calls through internal function pointers are not supported on Soroban yet, even with one return value"]
 fn function_pointer_call_returns_all_values() {
     let runtime = build_solidity(
         r#"contract test {

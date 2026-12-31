@@ -706,7 +706,8 @@ pub(super) fn process_instruction<'a, T: TargetRuntime<'a> + ?Sized>(
                 .map(|p| expression(target, bin, p, &w.vars, function).into())
                 .collect::<Vec<BasicMetadataValueEnum>>();
 
-            if !res.is_empty() {
+            let soroban_multi_return = bin.ns.target == Target::Soroban && returns.len() > 1;
+            if soroban_multi_return || (!res.is_empty() && bin.ns.target != Target::Soroban) {
                 for ty in returns.iter() {
                     parms.push(bin.build_alloca(function, bin.llvm_var_ty(ty), "").into());
                 }
@@ -743,47 +744,58 @@ pub(super) fn process_instruction<'a, T: TargetRuntime<'a> + ?Sized>(
                 .build_indirect_call(llvm_func, callable, &parms, "")
                 .unwrap()
                 .try_as_basic_value()
-                .left()
-                .unwrap();
+                .left();
 
-            let success = bin
-                .builder
-                .build_int_compare(
-                    IntPredicate::EQ,
-                    ret.into_int_value(),
-                    bin.return_values[&ReturnCode::Success],
-                    "success",
-                )
-                .unwrap();
+            if bin.ns.target != Target::Soroban {
+                let ret = ret.unwrap();
+                let success = bin
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        ret.into_int_value(),
+                        bin.return_values[&ReturnCode::Success],
+                        "success",
+                    )
+                    .unwrap();
 
-            let success_block = bin.context.append_basic_block(function, "success");
-            let bail_block = bin.context.append_basic_block(function, "bail");
-            bin.builder
-                .build_conditional_branch(success, success_block, bail_block)
-                .unwrap();
+                let success_block = bin.context.append_basic_block(function, "success");
+                let bail_block = bin.context.append_basic_block(function, "bail");
+                bin.builder
+                    .build_conditional_branch(success, success_block, bail_block)
+                    .unwrap();
 
-            bin.builder.position_at_end(bail_block);
+                bin.builder.position_at_end(bail_block);
 
-            bin.builder.build_return(Some(&ret)).unwrap();
-            bin.builder.position_at_end(success_block);
+                bin.builder.build_return(Some(&ret)).unwrap();
+                bin.builder.position_at_end(success_block);
+            }
 
-            if !res.is_empty() {
-                for (i, ty) in returns.iter().enumerate() {
-                    let load_ty = bin.llvm_var_ty(ty);
-                    let val = bin
-                        .builder
-                        .build_load(load_ty, parms[args.len() + i].into_pointer_value(), "")
-                        .unwrap();
-
-                    let dest = w.vars[&res[i]].value;
-
-                    if dest.is_pointer_value() && !ty.is_reference_type(bin.ns) {
-                        bin.builder
-                            .build_store(dest.into_pointer_value(), val)
+            if bin.ns.target != Target::Soroban || soroban_multi_return {
+                if !res.is_empty() {
+                    for (i, ty) in returns.iter().enumerate() {
+                        let load_ty = bin.llvm_var_ty(ty);
+                        let val = bin
+                            .builder
+                            .build_load(load_ty, parms[args.len() + i].into_pointer_value(), "")
                             .unwrap();
-                    } else {
-                        w.vars.get_mut(&res[i]).unwrap().value = val;
+
+                        let dest = w.vars[&res[i]].value;
+
+                        if dest.is_pointer_value()
+                            && !(ty.is_reference_type(bin.ns)
+                                || matches!(ty, Type::ExternalFunction { .. }))
+                        {
+                            bin.builder
+                                .build_store(dest.into_pointer_value(), val)
+                                .unwrap();
+                        } else {
+                            w.vars.get_mut(&res[i]).unwrap().value = val;
+                        }
                     }
+                }
+            } else if let Some(value) = ret {
+                if !res.is_empty() {
+                    w.vars.get_mut(&res[0]).unwrap().value = value;
                 }
             }
         }
