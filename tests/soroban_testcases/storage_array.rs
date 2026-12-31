@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::build_solidity;
-use soroban_sdk::{IntoVal, Val};
+use soroban_sdk::{FromVal, IntoVal, Val};
 
 // TODO: check this test since it takes too much time.
 #[test]
@@ -315,4 +315,44 @@ fn storage_nested_array_ops_test() {
     assert!(u(36).shallow_eq(&call!("get_pair", 1, 0)));
     assert!(u(1).shallow_eq(&call!("prow_len", 0)));
     assert!(u(1).shallow_eq(&call!("prow_len", 1)));
+}
+
+#[test]
+fn storage_array_and_bytes_pop_returns_removed_element() {
+    let rt = build_solidity(
+        r#"contract C {
+            struct Item { uint32 id; uint64 val; }
+            uint64[] persistent nums;
+            Item[] persistent items;
+            bytes persistent data;
+            function push_all() public { nums.push(10); nums.push(42); items.push(Item(7, 99)); data.push(0x11); data.push(0xab); }
+            function pop_num() public returns (uint64) { return nums.pop(); }
+            function pop_item_val() public returns (uint64) { return items.pop().val; }
+            function pop_byte() public returns (bytes1) { return data.pop(); }
+            function num_len() public view returns (uint32) { return uint32(nums.length); }
+            function data_len() public view returns (uint32) { return uint32(data.length); }
+        }"#,
+        |_| {},
+    );
+    let a = rt.contracts.last().unwrap();
+    rt.invoke_contract(a, "push_all", vec![]);
+    assert_eq!(
+        u64::from_val(&rt.env, &rt.invoke_contract(a, "pop_num", vec![])),
+        42
+    );
+    assert_eq!(
+        u32::from_val(&rt.env, &rt.invoke_contract(a, "num_len", vec![])),
+        1
+    );
+    assert_eq!(
+        u64::from_val(&rt.env, &rt.invoke_contract(a, "pop_item_val", vec![])),
+        99
+    );
+    let got_b = soroban_sdk::Bytes::from_val(&rt.env, &rt.invoke_contract(a, "pop_byte", vec![]));
+    assert_eq!(got_b.len(), 1);
+    assert_eq!(got_b.get(0).unwrap(), 0xab);
+    assert_eq!(
+        u32::from_val(&rt.env, &rt.invoke_contract(a, "data_len", vec![])),
+        1
+    );
 }
