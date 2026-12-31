@@ -2364,22 +2364,35 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
 
             bin.builder.position_at_end(bail_block);
 
-            // On Solana the return type is 64 bit
-            let ret: BasicValueEnum = bin
-                .builder
-                .build_int_z_extend(
-                    ret,
-                    bin.return_values[&ReturnCode::Success].get_type(),
-                    "ret",
-                )
-                .unwrap_or_else(|err| {
+            if bin.ns.target == Target::Soroban {
+                let trap = inkwell::intrinsics::Intrinsic::find("llvm.trap")
+                    .expect("llvm.trap intrinsic must exist")
+                    .get_declaration(&bin.module, &[])
+                    .expect("llvm.trap declaration");
+                bin.builder.build_call(trap, &[], "").unwrap_or_else(|err| {
                     panic!("{}", CodegenError::llvm_builder("emitting expression", err))
-                })
-                .into();
+                });
+                bin.builder.build_unreachable().unwrap_or_else(|err| {
+                    panic!("{}", CodegenError::llvm_builder("emitting expression", err))
+                });
+            } else {
+                // On Solana the return type is 64 bit
+                let ret: BasicValueEnum = bin
+                    .builder
+                    .build_int_z_extend(
+                        ret,
+                        bin.return_values[&ReturnCode::Success].get_type(),
+                        "ret",
+                    )
+                    .unwrap_or_else(|err| {
+                        panic!("{}", CodegenError::llvm_builder("emitting expression", err))
+                    })
+                    .into();
 
-            bin.builder.build_return(Some(&ret)).unwrap_or_else(|err| {
-                panic!("{}", CodegenError::llvm_builder("emitting expression", err))
-            });
+                bin.builder.build_return(Some(&ret)).unwrap_or_else(|err| {
+                    panic!("{}", CodegenError::llvm_builder("emitting expression", err))
+                });
+            }
             bin.builder.position_at_end(success_block);
 
             let remainder = bin
@@ -2523,22 +2536,35 @@ pub(super) fn expression<'a, T: TargetRuntime<'a> + ?Sized>(
 
             bin.builder.position_at_end(bail_block);
 
-            // On Solana the return type is 64 bit
-            let ret: BasicValueEnum = bin
-                .builder
-                .build_int_z_extend(
-                    ret,
-                    bin.return_values[&ReturnCode::Success].get_type(),
-                    "ret",
-                )
-                .unwrap_or_else(|err| {
+            if bin.ns.target == Target::Soroban {
+                let trap = inkwell::intrinsics::Intrinsic::find("llvm.trap")
+                    .expect("llvm.trap intrinsic must exist")
+                    .get_declaration(&bin.module, &[])
+                    .expect("llvm.trap declaration");
+                bin.builder.build_call(trap, &[], "").unwrap_or_else(|err| {
                     panic!("{}", CodegenError::llvm_builder("emitting expression", err))
-                })
-                .into();
+                });
+                bin.builder.build_unreachable().unwrap_or_else(|err| {
+                    panic!("{}", CodegenError::llvm_builder("emitting expression", err))
+                });
+            } else {
+                // On Solana the return type is 64 bit
+                let ret: BasicValueEnum = bin
+                    .builder
+                    .build_int_z_extend(
+                        ret,
+                        bin.return_values[&ReturnCode::Success].get_type(),
+                        "ret",
+                    )
+                    .unwrap_or_else(|err| {
+                        panic!("{}", CodegenError::llvm_builder("emitting expression", err))
+                    })
+                    .into();
 
-            bin.builder.build_return(Some(&ret)).unwrap_or_else(|err| {
-                panic!("{}", CodegenError::llvm_builder("emitting expression", err))
-            });
+                bin.builder.build_return(Some(&ret)).unwrap_or_else(|err| {
+                    panic!("{}", CodegenError::llvm_builder("emitting expression", err))
+                });
+            }
 
             bin.builder.position_at_end(success_block);
 

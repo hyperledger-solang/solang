@@ -482,3 +482,80 @@ fn commutative_op_on_same_operand() {
     let res = runtime.invoke_contract(addr, "square_i128", vec![arg]);
     assert_eq!(i128::from_val(&runtime.env, &res), 144);
 }
+
+#[test]
+fn addmod_and_mulmod_work_on_soroban() {
+    use soroban_sdk::{FromVal, U256};
+
+    let runtime = build_solidity(
+        r#"contract C {
+            function do_addmod(uint256 a, uint256 b, uint256 k) public pure returns (uint256) { return addmod(a, b, k); }
+            function do_mulmod(uint256 a, uint256 b, uint256 k) public pure returns (uint256) { return mulmod(a, b, k); }
+        }"#,
+        |_| {},
+    );
+    let addr = runtime.contracts.last().unwrap();
+    let env = &runtime.env;
+    let (a, b, k) = (
+        U256::from_u32(env, 10),
+        U256::from_u32(env, 20),
+        U256::from_u32(env, 7),
+    );
+    let (zero, one) = (U256::from_u32(env, 0), U256::from_u32(env, 1));
+    assert_eq!(
+        U256::from_val(
+            env,
+            &runtime.invoke_contract(
+                addr,
+                "do_addmod",
+                vec![
+                    a.clone().into_val(env),
+                    b.clone().into_val(env),
+                    k.clone().into_val(env)
+                ]
+            )
+        ),
+        U256::from_u32(env, 2)
+    );
+    assert_eq!(
+        U256::from_val(
+            env,
+            &runtime.invoke_contract(
+                addr,
+                "do_mulmod",
+                vec![a.into_val(env), b.into_val(env), k.into_val(env)]
+            )
+        ),
+        U256::from_u32(env, 4)
+    );
+    assert_eq!(
+        U256::from_val(
+            env,
+            &runtime.invoke_contract(
+                addr,
+                "do_addmod",
+                vec![
+                    one.clone().into_val(env),
+                    one.clone().into_val(env),
+                    zero.clone().into_val(env)
+                ]
+            )
+        ),
+        zero
+    );
+    assert_eq!(
+        U256::from_val(
+            env,
+            &runtime.invoke_contract(
+                addr,
+                "do_mulmod",
+                vec![
+                    one.clone().into_val(env),
+                    one.into_val(env),
+                    zero.clone().into_val(env)
+                ]
+            )
+        ),
+        zero
+    );
+}
