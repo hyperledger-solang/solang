@@ -210,15 +210,21 @@ pub(crate) fn peel(expr: &Expression) -> Loc {
 
 pub(crate) fn hoist_indices(loc: &mut Loc, cfg: &mut ControlFlowGraph, vartab: &mut Vartable) {
     for idx in &mut loc.idxs {
-        let Idx::Array(expr) = idx else { continue };
+        let (expr, name) = match idx {
+            Idx::Array(expr) => (expr, "storage_idx"),
+            Idx::Map { key, .. } => (key, "storage_key"),
+            Idx::Field(_) => continue,
+        };
         if matches!(
             **expr,
-            Expression::Variable { .. } | Expression::NumberLiteral { .. }
+            Expression::NumberLiteral { .. }
+                | Expression::BoolLiteral { .. }
+                | Expression::BytesLiteral { .. }
         ) {
             continue;
         }
         let ty = expr.ty();
-        let var_no = vartab.temp_name("storage_idx", &ty);
+        let var_no = vartab.temp_name(name, &ty);
         cfg.add(
             vartab,
             Instr::Set {
